@@ -1,0 +1,50 @@
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  resetKey?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Unexpected interface error' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('UI ErrorBoundary caught:', error, info);
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: 32, color: '#f1f7fa', background: '#070b0e', minHeight: '100vh', fontFamily: 'sans-serif' }}>
+          <h2>Command Interface Interrupted</h2>
+          <p style={{ color: '#9cb0bc', marginTop: 8 }}>{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            style={{ marginTop: 16, padding: '8px 16px', background: '#00cfe8', color: '#041017', border: 'none', borderRadius: 6, fontWeight: 700, cursor: 'pointer' }}
+          >
+            Recover Interface
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default ErrorBoundary;

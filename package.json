@@ -1,54 +1,29 @@
 {
-  "name": "blackout-protocol-desktop",
+  "name": "blackout-protocol-client",
+  "private": true,
   "version": "1.0.0",
-  "description": "Blackout Protocol — Standalone Civil Response Command Simulator",
-  "main": "desktop/main.cjs",
+  "type": "module",
   "scripts": {
-    "start": "electron .",
-    "build:server": "esbuild operations.ts --bundle --platform=node --packages=external --format=cjs --outfile=artifacts/api-server/dist/lib/operations.cjs",
-    "build:client": "pnpm --dir blackout-protocol exec vite build --base=/ --outDir ../artifacts/blackout-protocol/dist --emptyOutDir",
-    "dist:win": "npm run build:server && npm run build:client && electron-builder --win --publish never"
+    "dev": "vite",
+    "build": "vite build"
   },
   "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1"
+    "@tanstack/react-query": "^5.66.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "socket.io-client": "^4.8.1",
+    "wouter": "^3.5.0"
   },
   "devDependencies": {
-    "electron": "^34.3.0",
-    "electron-builder": "^25.1.8",
-    "esbuild": "^0.24.2"
-  },
-  "build": {
-    "appId": "com.blackoutprotocol.desktop",
-    "productName": "Blackout Protocol",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "desktop/**/*",
-      "artifacts/api-server/dist/**/*",
-      "artifacts/blackout-protocol/dist/**/*",
-      "package.json"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+    "@tailwindcss/typography": "^0.5.16",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.9",
+    "tw-animate-css": "^1.2.5",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
   }
 }
