@@ -1,1 +1,127 @@
+name: Build Standalone Desktop App
 
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Normalize package.json references
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter "package.json" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | ForEach-Object {
+            $lines = Get-Content $_.FullName | Where-Object { $_ -notmatch '"workspace:\*"' }
+            $content = ($lines -join "`n") -replace ',(\s*[}\]])', '$1'
+            $content = $content -replace '"catalog:[^"]*"', '"*"'
+            Set-Content -Path $_.FullName -Value $content -NoNewline
+          }
+
+      - name: Install root desktop dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Locate project folders and install frontend packages
+        shell: pwsh
+        run: |
+          $simFile = Get-ChildItem -Recurse -Filter "simulation-engine.ts" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | Select-Object -First 1
+          if (-not $simFile) {
+            Write-Error "simulation-engine.ts was not found in the repository."
+            exit 1
+          }
+          $opsPath = Join-Path $simFile.Directory.FullName "operations.ts"
+          if (-not (Test-Path $opsPath)) {
+            Write-Error "operations.ts was not found next to simulation-engine.ts at $opsPath"
+            exit 1
+          }
+          Write-Host "Using server entry: $opsPath"
+          "OPS_PATH=$opsPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $clientIndex = Get-ChildItem -Recurse -Filter "index.html" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | Select-Object -First 1
+          if (-not $clientIndex) {
+            Write-Error "Frontend index.html was not found in the repository."
+            exit 1
+          }
+          $clientDir = $clientIndex.Directory.FullName
+          Write-Host "Using client directory: $clientDir"
+          "CLIENT_DIR=$clientDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          if (Test-Path "$clientDir\package.json") {
+            pnpm --dir "$clientDir" install --no-frozen-lockfile
+          }
+          pnpm --dir "$clientDir" add react react-dom @tanstack/react-query socket.io-client wouter lucide-react
+          pnpm --dir "$clientDir" add -D vite @vitejs/plugin-react tailwindcss @tailwindcss/vite @tailwindcss/typography tw-animate-css @types/react @types/react-dom
+
+          $viteConfig = Join-Path $clientDir "vite.config.ts"
+          if (-not (Test-Path $viteConfig)) {
+            @'
+          import path from 'node:path';
+          import { fileURLToPath } from 'node:url';
+          import react from '@vitejs/plugin-react';
+          import tailwindcss from '@tailwindcss/vite';
+          import { defineConfig } from 'vite';
+
+          const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+          export default defineConfig({
+            plugins: [react(), tailwindcss()],
+            resolve: {
+              alias: {
+                '@': path.resolve(__dirname, 'src'),
+              },
+            },
+          });
+          '@ | Set-Content -Path $viteConfig -NoNewline
+          }
+
+      - name: Compile server bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts/api-server/dist/lib" | Out-Null
+          $esbuildBin = Get-ChildItem -Path "node_modules" -Recurse -Filter "esbuild" | Where-Object { $_.FullName -match "esbuild\\bin\\esbuild$" } | Select-Object -First 1
+          node "$($esbuildBin.FullName)" "$env:OPS_PATH" --bundle --platform=node --packages=external --format=cjs --outfile="artifacts/api-server/dist/lib/operations.cjs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile frontend bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "artifacts/blackout-protocol/dist" | Out-Null
+          $viteBin = Get-ChildItem -Path "$env:CLIENT_DIR\node_modules" -Recurse -Filter "vite.js" | Where-Object { $_.FullName -match "vite\\bin\\vite\.js$" } | Select-Object -First 1
+          if (-not $viteBin) {
+            Write-Error "vite.js was not found in $env:CLIENT_DIR\node_modules"
+            exit 1
+          }
+          node "$($viteBin.FullName)" build "$env:CLIENT_DIR" --config "$env:CLIENT_DIR/vite.config.ts" --base=/ --outDir "$PWD/artifacts/blackout-protocol/dist" --emptyOutDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Windows EXE
+        shell: pwsh
+        run: |
+          $ebBin = Get-ChildItem -Path "node_modules" -Recurse -Filter "cli.js" | Where-Object { $_.FullName -match "electron-builder\\cli\.js$" } | Select-Object -First 1
+          node "$($ebBin.FullName)" --win --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: blackout-protocol-windows
+          path: |
+            release/*.exe
