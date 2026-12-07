@@ -147,9 +147,13 @@ jobs:
           $executables | Format-Table Name, Length, FullName
 
 
+      
+      
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: blackout-protocol-windows
-          path: |
-            release/*.exe
+          path: release/*.exe
+          if-no-files-found: error
+
+
