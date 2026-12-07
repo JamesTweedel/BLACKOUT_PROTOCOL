@@ -135,29 +135,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       
+     
       - name: Package Windows EXE
         shell: pwsh
         run: |
-          Write-Host "=== LOCATING ELECTRON BUILDER ==="
+          $builder = "node_modules/.bin/electron-builder.cmd"
 
-          pnpm exec electron-builder --version
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Electron Builder is not installed or could not run."
+          if (-not (Test-Path $builder)) {
+            throw "Electron Builder executable is missing."
           }
 
-          Write-Host "=== BUILDING WINDOWS APPLICATION ==="
-
-          pnpm exec electron-builder --win --x64 --publish never
+          & $builder --win --x64 --publish never
 
           if ($LASTEXITCODE -ne 0) {
             throw "Windows packaging failed."
-          }
-
-          Write-Host "=== VERIFYING WINDOWS EXECUTABLES ==="
-
-          if (-not (Test-Path "release")) {
-            throw "Electron Builder did not create the release directory."
           }
 
           $executables = Get-ChildItem "release" -Filter "*.exe" -File
@@ -166,7 +157,8 @@ jobs:
             throw "No Windows executables were generated."
           }
 
-          $executables | Format-Table Name, Length, FullName
+          $executables | Format-Table Name, Length
+
 
 
       
