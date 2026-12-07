@@ -16,6 +16,9 @@
     "wouter": "^3.5.0"
   },
   "devDependencies": {
+    "electron": "^34.3.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2"
     "@tailwindcss/typography": "^0.5.16",
     "@tailwindcss/vite": "^4.0.9",
     "@types/react": "^19.0.10",
