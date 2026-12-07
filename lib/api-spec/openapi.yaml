@@ -1,0 +1,78 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: operations
+    description: Operation setup data
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /operations/config:
+    get:
+      operationId: getOperationConfig
+      tags: [operations]
+      summary: Get operation setup configuration
+      description: Returns role descriptions and operation room limits
+      responses:
+        "200":
+          description: Operation setup configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationConfig"
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    OperationRole:
+      type: object
+      properties:
+        id:
+          type: string
+          enum: [hacker, engineer, strategist, technician]
+        name:
+          type: string
+        specialty:
+          type: string
+        capability:
+          type: string
+      required: [id, name, specialty, capability]
+    OperationConfig:
+      type: object
+      properties:
+        minimumPlayers:
+          type: integer
+        maximumPlayers:
+          type: integer
+        roomCodeLength:
+          type: integer
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/OperationRole"
+      required: [minimumPlayers, maximumPlayers, roomCodeLength, roles]
+
