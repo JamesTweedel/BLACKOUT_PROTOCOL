@@ -36,8 +36,30 @@ jobs:
             Set-Content -Path $_.FullName -Value $content -NoNewline
           }
 
+      
       - name: Install root desktop dependencies
-        run: pnpm install --no-frozen-lockfile
+        shell: pwsh
+        run: |
+          pnpm install --no-frozen-lockfile --prod=false
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Root dependency installation failed."
+          }
+
+          Write-Host "=== VERIFYING ELECTRON BUILDER ==="
+
+          $builder = "node_modules/.bin/electron-builder.cmd"
+
+          if (-not (Test-Path $builder)) {
+            throw "Electron Builder executable was not installed."
+          }
+
+          & $builder --version
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Electron Builder verification failed."
+          }
+
 
       - name: Locate project folders and install frontend packages
         shell: pwsh
