@@ -112,12 +112,40 @@ jobs:
           node "$($viteBin.FullName)" build "$env:CLIENT_DIR" --config "$env:CLIENT_DIR/vite.config.ts" --base=/ --outDir "$PWD/artifacts/blackout-protocol/dist" --emptyOutDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      
       - name: Package Windows EXE
         shell: pwsh
         run: |
-          $ebBin = Get-ChildItem -Path "node_modules" -Recurse -Filter "cli.js" | Where-Object { $_.FullName -match "electron-builder\\cli\.js$" } | Select-Object -First 1
-          node "$($ebBin.FullName)" --win --publish never
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "=== LOCATING ELECTRON BUILDER ==="
+
+          pnpm exec electron-builder --version
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Electron Builder is not installed or could not run."
+          }
+
+          Write-Host "=== BUILDING WINDOWS APPLICATION ==="
+
+          pnpm exec electron-builder --win --x64 --publish never
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows packaging failed."
+          }
+
+          Write-Host "=== VERIFYING WINDOWS EXECUTABLES ==="
+
+          if (-not (Test-Path "release")) {
+            throw "Electron Builder did not create the release directory."
+          }
+
+          $executables = Get-ChildItem "release" -Filter "*.exe" -File
+
+          if (-not $executables) {
+            throw "No Windows executables were generated."
+          }
+
+          $executables | Format-Table Name, Length, FullName
+
 
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
