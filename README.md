@@ -1,4 +1,4 @@
-# BLACKOUT PROTOCOL — Initial Game Development
+*# BLACKOUT PROTOCOL #*
 
 A professional, browser-based multiplayer cooperative survival strategy game.
 
