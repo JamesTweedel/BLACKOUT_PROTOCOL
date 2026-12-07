@@ -58,7 +58,34 @@ jobs:
 
           if ($LASTEXITCODE -ne 0) {
             throw "Electron Builder verification failed."
+          }  
+
+          
+      - name: Diagnose Desktop Dependencies
+        shell: pwsh
+        run: |
+          Write-Host "=== CURRENT DIRECTORY ==="
+          Get-Location
+
+          Write-Host "=== ROOT PACKAGE.JSON ==="
+
+          if (Test-Path "package.json") {
+            Get-Content "package.json"
+          } else {
+            Write-Host "ROOT PACKAGE.JSON NOT FOUND"
           }
+
+          Write-Host "=== ELECTRON BUILDER PACKAGE LOCATIONS ==="
+
+          Get-ChildItem -Path . -Directory -Recurse -Filter "electron-builder" -ErrorAction SilentlyContinue |
+            Select-Object -First 10 FullName
+
+          Write-Host "=== PNPM DEPENDENCY CHECK ==="
+          pnpm list electron-builder electron esbuild --depth 0
+
+          Write-Host "=== PROJECT ROOT FILES ==="
+          Get-ChildItem -Force | Select-Object Name, Mode
+
 
 
       - name: Locate project folders and install frontend packages
