@@ -17,6 +17,7 @@
     "start:desktop": "npm run build:desktop && electron .",
     "package:desktop": "npm run build:desktop && electron-builder --dir",
     "dist:desktop": "npm run build:desktop && electron-builder",
+    "test:desktop": "node --test desktop/server.test.cjs",
     "smoke": "node scripts/smoke-multiplayer.mjs && node scripts/smoke-scenarios.mjs && node scripts/smoke-controller.mjs"
   },
   "dependencies": {
@@ -53,6 +54,8 @@
     },
     "files": [
       "desktop/main.cjs",
+      "desktop/preload.cjs",
+      "desktop/server.cjs",
       "build/icon.png",
       "build/icon.ico",
       "artifacts/blackout-protocol/dist/**/*",
