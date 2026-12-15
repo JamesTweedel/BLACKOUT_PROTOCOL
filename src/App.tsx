@@ -8,6 +8,7 @@ import {
   Signal, Users, X, Zap,
 } from 'lucide-react';
 import MissionScreen from './MissionScreen';
+import { ClassroomNetworkGraphic, GridSchematic, ScenarioGraphic } from './graphics';
 import type {
   OperationConfig,
   OperationRole,
@@ -380,11 +381,12 @@ function MainMenu() {
           <p className="hero-desc">A city-wide power failure has severed critical infrastructure. Assemble a response unit, assign your specialists, and bring the system back online.</p>
           <div className="hero-note"><ShieldAlert size={16} /> Incident level <strong style={{ color: '#d95760', fontWeight: 600 }}>critical</strong><span>—</span> coordination required</div>
         </div>
-        <div className="city-panel" aria-label="Schematic of a city infrastructure network">
-          <div className="city-map"><div className="map-route" /><i className="map-node n1" /><i className="map-node n2" /><i className="map-node n3" /></div>
-          <span className="map-label l1">GRID SCHEMATIC // LIVE</span><span className="map-coords">40°42'51.2"N / 74°00'21.8"W</span>
+        <div className="city-panel" role="img" aria-label="City power grid map with live feeders, a hospital on backup power, and one faulted sector">
+          <GridSchematic />
+          <span className="map-label">GRID SCHEMATIC // LIVE</span>
+          <span className="map-coords">40°42'51.2"N / 74°00'21.8"W</span>
+          <span className="map-signal"><i />SIGNAL UNSTABLE</span>
           <div className="map-caption"><i /> NORTH GRID / POWER LOSS <span style={{ color: '#71838b' }}>— 63% OFFLINE</span></div>
-          <span className="map-label l2">SIGNAL UNSTABLE</span>
         </div>
       </section>
 
@@ -534,6 +536,7 @@ function SettingsPanel() {
         </div>
         {network && <button type="button" className={`segment ${network.configured ? 'active' : ''}`} aria-pressed={network.configured} data-testid="toggle-classroom-network" disabled={networkBusy} onClick={() => void applyLanMode(!network.configured)}>{networkBusy ? 'SAVING' : network.configured ? 'ON' : 'OFF'}</button>}
       </div>
+      {network && <ClassroomNetworkGraphic lanEnabled={network.lanEnabled} />}
       {network?.lanEnabled && <>
         <div className="field-label">Classroom addresses</div>
         {(network.lanAddresses ?? []).length > 0 ? (
@@ -718,14 +721,17 @@ function LobbyPage() {
                   return <button
                     key={scenario.id}
                     type="button"
-                    className={`role-option ${selected ? 'selected' : ''}`}
+                    className={`role-option scenario-option ${selected ? 'selected' : ''}`}
                     data-testid={`button-select-scenario-${scenario.id}`}
                     disabled={!isHost || !!busyAction}
                     onClick={() => setScenarioId(scenario.id)}
                   >
-                    <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
-                    <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
-                    <div className="role-capability">{scenario.summary}</div>
+                    <div className="scenario-thumb"><ScenarioGraphic id={scenario.id} /></div>
+                    <div className="scenario-copy">
+                      <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
+                      <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
+                      <div className="role-capability">{scenario.summary}</div>
+                    </div>
                   </button>;
                 })}
               </div>
