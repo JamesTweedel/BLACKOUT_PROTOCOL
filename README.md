@@ -15,9 +15,11 @@ optional Exercise Controller.
 - Historical playback.
 - Validated HSEEP evaluation criteria. The after-action report uses simple
   rules built from recorded actions; it is not a validated HSEEP method.
-- Windows Electron packaging has not been tested. The Linux unpacked app and
-  AppImage were packaged, launched, and checked; see the desktop build section
-  below.
+- Code signing for the Windows installer. The unsigned NSIS installer was
+  built and checked on a Windows CI runner; Windows SmartScreen may warn.
+- A click-through check of the Windows Start menu and taskbar on a physical
+  desktop. The shortcut and window icon were checked on the Windows CI runner;
+  see the desktop build section below.
 
 ## Architecture
 
@@ -73,9 +75,19 @@ The app icon lives in `build/` (`icon.svg`, `icon.png` for Linux, and
 `blackout-protocol.desktop` with the name `Blackout Protocol` and window class
 `blackout-protocol`.
 
-The `.github/workflows/release.yml` workflow is set to build a Windows NSIS
-installer. The Linux unpacked app and AppImage were packaged and launched
-successfully in a Linux test environment. Windows packaging was not run there.
+The `.github/workflows/release.yml` workflow builds the unsigned Windows NSIS
+installer on `windows-latest` with `npm ci`, `npm run build:desktop`, and
+`npx electron-builder --win nsis --x64 --publish never`. It produces
+`release/Blackout-Protocol-Setup-<version>.exe`.
+
+On Windows, `desktop/main.cjs` uses `build/icon.ico` as the window icon. The
+installer creates a Start Menu shortcut named `Blackout Protocol` that targets
+the installed `blackout-protocol.exe`. The workflow runs
+`scripts/windows-verify.ps1` to install the app silently and check the
+uninstall registry entry, installed files, Start Menu shortcut, app and
+window icons, app launch, local health, Socket.IO link, and clean exit. It
+uploads the installer and verification images as the
+`blackout-protocol-windows` artifact. See `PATCH-NOTES-PHASE-8.md`.
 
 ## Scenarios and injects
 
@@ -159,8 +171,9 @@ This runs three scripts in order (about four minutes total):
   finalization.
 
 Electron packaging has separate checks: see `PATCH-NOTES-PHASE-6.md` for the
-build commands and launch results, and `PATCH-NOTES-PHASE-7.md` for the app
-icon, desktop entry, and dependency size measurements.
+build commands and launch results, `PATCH-NOTES-PHASE-7.md` for the app icon,
+desktop entry, and dependency size measurements, and `PATCH-NOTES-PHASE-8.md`
+for the Windows NSIS installer and CI verification.
 
 Each script exits non-zero on a failed assertion. Run them one at a time with
 `node scripts/<name>.mjs` if needed.

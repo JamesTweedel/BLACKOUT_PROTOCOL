@@ -64,7 +64,7 @@ function Emit-Notice {
 
 function Get-IconPreviewBase64 {
   param([System.Drawing.Bitmap]$Bitmap, [string]$PngPath)
-  $size = 64
+  $size = 32
   $preview = New-Object System.Drawing.Bitmap $size, $size
   $graphics = [System.Drawing.Graphics]::FromImage($preview)
   try {
