@@ -54,6 +54,30 @@ function Write-Summary {
   [System.IO.File]::AppendAllText($SummaryPath, (($lines -join "`n") + "`n"), $utf8)
 }
 
+function Emit-Notice {
+  param([string]$Title, [string]$Message)
+  $clean = $Message -replace '%', '%25'
+  $clean = $clean -replace "`r", '%0D'
+  $clean = $clean -replace "`n", '%0A'
+  Write-Host "::notice title=$Title::$clean"
+}
+
+function Get-IconPreviewBase64 {
+  param([System.Drawing.Bitmap]$Bitmap, [string]$PngPath)
+  $size = 64
+  $preview = New-Object System.Drawing.Bitmap $size, $size
+  $graphics = [System.Drawing.Graphics]::FromImage($preview)
+  try {
+    $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $graphics.DrawImage($Bitmap, 0, 0, $size, $size)
+    $preview.Save($PngPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    return [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($PngPath))
+  } finally {
+    $graphics.Dispose()
+    $preview.Dispose()
+  }
+}
+
 function Get-BitmapStats {
   param([System.Drawing.Bitmap]$Bitmap)
   $dark = 0
@@ -259,6 +283,7 @@ try {
   $installedDir = Split-Path -Path $installedExe -Parent
   $asarPath = Join-Path $installedDir 'resources\app.asar'
   Add-Check (Test-Path -LiteralPath $asarPath -PathType Leaf) "Installed app contains resources\app.asar"
+  Emit-Notice 'Installer' ("file={0}; bytes={1}; PE={2}; silentExit={3}; installDir={4}; asar={5}; registry={6} {7}" -f $installerItem.Name, $installerItem.Length, $isPe, $installProcess.ExitCode, $installedDir, (Test-Path -LiteralPath $asarPath -PathType Leaf), $uninstallEntry.DisplayName, $uninstallEntry.DisplayVersion)
   $exeVersion = (Get-Item -LiteralPath $installedExe).VersionInfo
   Write-Host "Installed exe version info: ProductName='$($exeVersion.ProductName)' FileVersion='$($exeVersion.FileVersion)' ProductVersion='$($exeVersion.ProductVersion)'"
   Add-Check (-not [string]::IsNullOrWhiteSpace($exeVersion.ProductName)) "Installed executable has product version metadata"
@@ -271,6 +296,7 @@ try {
     $iconUsesExe = [string]::IsNullOrWhiteSpace($shortcut.IconLocation) -or ($shortcut.IconLocation -eq ',0') -or $shortcut.IconLocation.StartsWith($installedExe, [System.StringComparison]::OrdinalIgnoreCase)
     Add-Check $iconUsesExe "Start menu shortcut icon uses the installed executable (IconLocation='$($shortcut.IconLocation)')"
     Write-Host "Start menu shortcut working directory: $($shortcut.WorkingDirectory)"
+    Emit-Notice 'Start menu entry' ("path={0}; name={1}; target={2}; icon={3}; workingDir={4}" -f $shortcut.Path, $shortcut.Name, $shortcut.TargetPath, $shortcut.IconLocation, $shortcut.WorkingDirectory)
   } else {
     Add-Check $false "Start menu entry exists and targets the installed exe"
     Add-Check $false "Start menu entry name is 'Blackout Protocol'"
@@ -282,6 +308,7 @@ try {
   if ($null -ne $exeIconStats) {
     Write-Host "Installed exe icon: $($exeIconStats.Width)x$($exeIconStats.Height), orange=$($exeIconStats.Orange), dark=$($exeIconStats.Dark)"
     Add-Check ($exeIconStats.Orange -ge 3 -and $exeIconStats.Dark -ge 10) "Installed executable icon has the custom orange and dark design"
+    Emit-Notice 'Installed exe icon' ("size={0}x{1}; orangePixels={2}; darkPixels={3}; nonTransparent={4}" -f $exeIconStats.Width, $exeIconStats.Height, $exeIconStats.Orange, $exeIconStats.Dark, $exeIconStats.NonTransparent)
   } else {
     Add-Check $false "Installed executable icon can be extracted"
   }
@@ -329,8 +356,11 @@ try {
 
   # App UI, local health, config, and Socket.IO through the Chromium debugging port.
   $nodeCheck = Join-Path (Get-Location) 'scripts\windows-app-check.mjs'
-  & node $nodeCheck $cdpPort (Join-Path $outputPath 'app-window.png')
-  Add-Check ($LASTEXITCODE -eq 0) "Installed app UI, local health, config, and Socket.IO check passed"
+  $appCheckOutput = & node $nodeCheck $cdpPort (Join-Path $outputPath 'app-window.png') 2>&1
+  $appCheckExit = $LASTEXITCODE
+  $appCheckOutput | ForEach-Object { Write-Host $_ }
+  Add-Check ($appCheckExit -eq 0) "Installed app UI, local health, config, and Socket.IO check passed"
+  Emit-Notice 'Installed app check' ("exit={0}; {1}" -f $appCheckExit, (($appCheckOutput | Out-String).Trim() -replace '\s+', ' '))
 
   # Taskbar/window icon source while the app is open.
   $hwnd = $mainProc.MainWindowHandle
@@ -364,6 +394,9 @@ try {
         $windowStats = Get-BitmapStats -Bitmap $windowBitmap
         Write-Host "Taskbar icon source: $taskbarSource; size=$($windowStats.Width)x$($windowStats.Height), orange=$($windowStats.Orange), dark=$($windowStats.Dark)"
         Add-Check ($windowStats.Orange -ge 3 -and $windowStats.Dark -ge 10) "Taskbar/window icon from $taskbarSource has the custom orange and dark design"
+        Emit-Notice 'Taskbar icon' ("source={0}; handles big={1} small={2} small2={3} class={4}; size={5}x{6}; orangePixels={7}; darkPixels={8}" -f $taskbarSource, $bigIcon, $smallIcon, $small2Icon, $classIcon, $windowStats.Width, $windowStats.Height, $windowStats.Orange, $windowStats.Dark)
+        $previewBase64 = Get-IconPreviewBase64 -Bitmap $windowBitmap -PngPath (Join-Path $outputPath 'taskbar-icon-preview.png')
+        Emit-Notice 'Taskbar icon preview base64' $previewBase64
       } finally {
         $windowBitmap.Dispose()
       }
@@ -373,6 +406,14 @@ try {
   } elseif ($null -ne $exeIconStats) {
     Write-Host "No separate window icon handle. Taskbar falls back to the installed executable icon."
     Add-Check ($exeIconStats.Orange -ge 3 -and $exeIconStats.Dark -ge 10) "Taskbar icon (installed executable fallback) has the custom orange and dark design"
+    Emit-Notice 'Taskbar icon' ("source=installed exe fallback; handles big={0} small={1} small2={2} class={3}; size={4}x{5}; orangePixels={6}; darkPixels={7}" -f $bigIcon, $smallIcon, $small2Icon, $classIcon, $exeIconStats.Width, $exeIconStats.Height, $exeIconStats.Orange, $exeIconStats.Dark)
+    $fallbackBitmap = New-Object System.Drawing.Bitmap -ArgumentList (Join-Path $outputPath 'taskbar-icon-from-exe.png')
+    try {
+      $previewBase64 = Get-IconPreviewBase64 -Bitmap $fallbackBitmap -PngPath (Join-Path $outputPath 'taskbar-icon-preview.png')
+      Emit-Notice 'Taskbar icon preview base64' $previewBase64
+    } finally {
+      $fallbackBitmap.Dispose()
+    }
   } else {
     Add-Check $false "Taskbar/window icon is available"
   }
