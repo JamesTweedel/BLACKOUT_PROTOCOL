@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
+import { Server as SocketServer } from "socket.io";
 import app from "./app";
 import { logger } from "./lib/logger";
-import { attachOperationSockets } from "./lib/operations";
+import { registerOperationHandlers } from "./lib/operations";
 
 const rawPort = process.env["PORT"];
 
@@ -18,7 +19,11 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 const server = createServer(app);
-attachOperationSockets(server);
+const io = new SocketServer(server, {
+  path: "/socket.io",
+  cors: { origin: "*" },
+});
+registerOperationHandlers(io);
 
 server.listen(port, () => {
   logger.info({ port }, "Server listening");

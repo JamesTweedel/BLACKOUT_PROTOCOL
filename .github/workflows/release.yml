@@ -2,199 +2,101 @@ name: Build Standalone Desktop App
 
 on:
   push:
+    branches:
+      - main
+      - 'freebuff/**'
     tags:
       - 'v*'
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  windows:
+    name: Windows NSIS installer
+    runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
 
-      - name: Normalize package.json references
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build desktop bundles
+        run: npm run build:desktop
+
+      - name: Check Windows signing secrets
+        id: signing
         shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
-          Get-ChildItem -Recurse -Filter "package.json" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | ForEach-Object {
-            $lines = Get-Content $_.FullName | Where-Object { $_ -notmatch '"workspace:\*"' }
-            $content = ($lines -join "`n") -replace ',(\s*[}\]])', '$1'
-            $content = $content -replace '"catalog:[^"]*"', '"*"'
-            Set-Content -Path $_.FullName -Value $content -NoNewline
+          $hasLink = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)
+          if ($hasLink -and -not $hasPassword) {
+            throw 'WIN_CSC_LINK is set, but WIN_CSC_KEY_PASSWORD is missing.'
           }
-
-      
-      - name: Install root desktop dependencies
-        shell: pwsh
-        run: |
-          pnpm install --no-frozen-lockfile --prod=false
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Root dependency installation failed."
+          if ($hasPassword -and -not $hasLink) {
+            throw 'WIN_CSC_KEY_PASSWORD is set, but WIN_CSC_LINK is missing.'
           }
-
-          Write-Host "=== VERIFYING ELECTRON BUILDER ==="
-
-          $builder = "node_modules/.bin/electron-builder.cmd"
-
-          if (-not (Test-Path $builder)) {
-            throw "Electron Builder executable was not installed."
-          }
-
-          & $builder --version
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Electron Builder verification failed."
-          }  
-
-          
-      - name: Diagnose Desktop Dependencies
-        shell: pwsh
-        run: |
-          Write-Host "=== CURRENT DIRECTORY ==="
-          Get-Location
-
-          Write-Host "=== ROOT PACKAGE.JSON ==="
-
-          if (Test-Path "package.json") {
-            Get-Content "package.json"
+          $enabled = $hasLink -and $hasPassword
+          "enabled=$($enabled.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($enabled) {
+            Write-Host 'Windows signing secrets are set. The app and installer will be signed.'
           } else {
-            Write-Host "ROOT PACKAGE.JSON NOT FOUND"
+            Write-Host 'Windows signing secrets are not set. The installer will stay unsigned.'
           }
 
-          Write-Host "=== ELECTRON BUILDER PACKAGE LOCATIONS ==="
+      - name: Package Windows NSIS installer
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win nsis --x64 --publish never
 
-          Get-ChildItem -Path . -Directory -Recurse -Filter "electron-builder" -ErrorAction SilentlyContinue |
-            Select-Object -First 10 FullName
-
-          Write-Host "=== PNPM DEPENDENCY CHECK ==="
-          pnpm list electron-builder electron esbuild --depth 0
-
-          Write-Host "=== PROJECT ROOT FILES ==="
-          Get-ChildItem -Force | Select-Object Name, Mode
-
-
-
-      - name: Locate project folders and install frontend packages
-        shell: pwsh
+      - name: Verify installer, Start menu entry, and icons
+        shell: powershell
+        env:
+          EXPECT_SIGNED: ${{ steps.signing.outputs.enabled }}
         run: |
-          $simFile = Get-ChildItem -Recurse -Filter "simulation-engine.ts" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | Select-Object -First 1
-          if (-not $simFile) {
-            Write-Error "simulation-engine.ts was not found in the repository."
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem 'release' -Filter '*.exe' -File |
+            Where-Object { $_.Name -notlike 'Uninstall*' } |
+            Select-Object -First 1
+          if (-not $installer) {
+            throw 'NSIS installer was not produced.'
+          }
+          Write-Host "Installer: $($installer.FullName) ($($installer.Length) bytes)"
+          $verifyArgs = @{
+            Installer = $installer.FullName
+            ExeName = 'blackout-protocol.exe'
+            OutputDir = 'ci-output'
+            SummaryPath = $env:GITHUB_STEP_SUMMARY
+          }
+          if ($env:EXPECT_SIGNED -eq 'true') {
+            $verifyArgs.ExpectSigned = $true
+          }
+          try {
+            & .\scripts\windows-verify.ps1 @verifyArgs
+          } catch {
+            Write-Host $_
             exit 1
           }
-          $opsPath = Join-Path $simFile.Directory.FullName "operations.ts"
-          if (-not (Test-Path $opsPath)) {
-            Write-Error "operations.ts was not found next to simulation-engine.ts at $opsPath"
-            exit 1
-          }
-          Write-Host "Using server entry: $opsPath"
-          "OPS_PATH=$opsPath" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-          $clientIndex = Get-ChildItem -Recurse -Filter "index.html" | Where-Object { $_.FullName -notmatch "node_modules|dist|release" } | Select-Object -First 1
-          if (-not $clientIndex) {
-            Write-Error "Frontend index.html was not found in the repository."
-            exit 1
-          }
-          $clientDir = $clientIndex.Directory.FullName
-          Write-Host "Using client directory: $clientDir"
-          "CLIENT_DIR=$clientDir" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-          if (Test-Path "$clientDir\package.json") {
-            pnpm --dir "$clientDir" install --no-frozen-lockfile
-          }
-          pnpm --dir "$clientDir" add react react-dom @tanstack/react-query socket.io-client wouter lucide-react
-          pnpm --dir "$clientDir" add -D vite @vitejs/plugin-react tailwindcss @tailwindcss/vite @tailwindcss/typography tw-animate-css @types/react @types/react-dom
-
-          $viteConfig = Join-Path $clientDir "vite.config.ts"
-          if (-not (Test-Path $viteConfig)) {
-            @'
-          import path from 'node:path';
-          import { fileURLToPath } from 'node:url';
-          import react from '@vitejs/plugin-react';
-          import tailwindcss from '@tailwindcss/vite';
-          import { defineConfig } from 'vite';
-
-          const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-          export default defineConfig({
-            plugins: [react(), tailwindcss()],
-            resolve: {
-              alias: {
-                '@': path.resolve(__dirname, 'src'),
-              },
-            },
-          });
-          '@ | Set-Content -Path $viteConfig -NoNewline
-          }
-
-      - name: Compile server bundle
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "artifacts/api-server/dist/lib" | Out-Null
-          $esbuildBin = Get-ChildItem -Path "node_modules" -Recurse -Filter "esbuild" | Where-Object { $_.FullName -match "esbuild\\bin\\esbuild$" } | Select-Object -First 1
-          node "$($esbuildBin.FullName)" "$env:OPS_PATH" --bundle --platform=node --packages=external --format=cjs --outfile="artifacts/api-server/dist/lib/operations.cjs"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Compile frontend bundle
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "artifacts/blackout-protocol/dist" | Out-Null
-          $viteBin = Get-ChildItem -Path "$env:CLIENT_DIR\node_modules" -Recurse -Filter "vite.js" | Where-Object { $_.FullName -match "vite\\bin\\vite\.js$" } | Select-Object -First 1
-          if (-not $viteBin) {
-            Write-Error "vite.js was not found in $env:CLIENT_DIR\node_modules"
-            exit 1
-          }
-          node "$($viteBin.FullName)" build "$env:CLIENT_DIR" --config "$env:CLIENT_DIR/vite.config.ts" --base=/ --outDir "$PWD/artifacts/blackout-protocol/dist" --emptyOutDir
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      
-     
-      - name: Package Windows EXE
-        shell: pwsh
-        run: |
-          $builder = "node_modules/.bin/electron-builder.cmd"
-
-          if (-not (Test-Path $builder)) {
-            throw "Electron Builder executable is missing."
-          }
-
-          & $builder --win --x64 --publish never
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows packaging failed."
-          }
-
-          $executables = Get-ChildItem "release" -Filter "*.exe" -File
-
-          if (-not $executables) {
-            throw "No Windows executables were generated."
-          }
-
-          $executables | Format-Table Name, Length
-
-
-
-      
-      
-      - name: Upload Release Artifacts
+      - name: Upload Windows installer and verification images
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: blackout-protocol-windows
-          path: release/*.exe
           if-no-files-found: error
-
-
+          path: |
+            release/*.exe
+            ci-output/**

@@ -2,28 +2,92 @@
   "name": "blackout-protocol-client",
   "private": true,
   "version": "1.0.0",
+  "description": "Multiplayer emergency operations training simulator",
+  "author": "BLACKOUT PROTOCOL",
   "type": "module",
+  "main": "desktop/main.cjs",
+  "desktopName": "blackout-protocol.desktop",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "build:server": "npm --prefix api-server run build",
+    "build:desktop:client": "vite build --outDir artifacts/blackout-protocol/dist --emptyOutDir",
+    "build:desktop:server": "esbuild operations.ts --bundle --platform=node --packages=external --format=cjs --outfile=artifacts/api-server/dist/lib/operations.cjs",
+    "build:desktop": "npm run build:desktop:client && npm run build:desktop:server",
+    "start:desktop": "npm run build:desktop && electron .",
+    "package:desktop": "npm run build:desktop && electron-builder --dir",
+    "dist:desktop": "npm run build:desktop && electron-builder",
+    "smoke": "node scripts/smoke-multiplayer.mjs && node scripts/smoke-scenarios.mjs && node scripts/smoke-controller.mjs"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.66.0",
-    "lucide-react": "^0.475.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "socket.io-client": "^4.8.1",
-    "wouter": "^3.5.0"
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.16",
     "@tailwindcss/vite": "^4.0.9",
+    "@tanstack/react-query": "^5.66.0",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.8",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "socket.io-client": "^4.8.1",
     "tailwindcss": "^4.0.9",
     "tw-animate-css": "^1.2.5",
     "typescript": "^5.7.3",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "wouter": "^3.5.0"
+  },
+  "build": {
+    "appId": "com.blackoutprotocol.desktop",
+    "productName": "BLACKOUT PROTOCOL",
+    "executableName": "blackout-protocol",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/main.cjs",
+      "build/icon.png",
+      "build/icon.ico",
+      "artifacts/blackout-protocol/dist/**/*",
+      "artifacts/api-server/dist/lib/operations.cjs",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Blackout Protocol",
+      "artifactName": "Blackout-Protocol-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": [
+        "AppImage"
+      ],
+      "category": "Education",
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "Blackout Protocol",
+          "Comment": "Multiplayer emergency operations training simulator"
+        }
+      }
+    }
   }
 }

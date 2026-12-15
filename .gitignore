@@ -1,0 +1,7 @@
+node_modules/
+api-server/node_modules/
+api-server/dist/
+dist/
+artifacts/
+release/
+*.log

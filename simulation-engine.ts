@@ -190,6 +190,42 @@ export interface CommandSubsystemState {
   radioLog: RadioTrafficEntry[];
 }
 
+export type InjectArea =
+  | 'decision_making'
+  | 'communications'
+  | 'procedures'
+  | 'leadership'
+  | 'technical_skills'
+  | 'safety'
+  | 'teamwork';
+
+export interface InjectEffects {
+  floodStageDeltaFt?: number;
+  surgeRateDeltaFtPerMin?: number;
+  waterTurbidityDeltaNtu?: number;
+  waterConductivityDeltaUs?: number;
+  waterChlorineDeltaMgL?: number;
+  reportedConductivityDeltaUs?: number;
+  generatorVoltageDeltaPu?: number;
+  generatorFrequencyDeltaHz?: number;
+  pivotCountdownDeltaSec?: number;
+  shelterCapacityDelta?: number;
+  rescueUnitFuelDeltaPct?: number;
+}
+
+export interface InjectRecord {
+  id: string;
+  kind: 'scenario' | 'controller';
+  atSec: number;
+  firedAtSec: number | null;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  area: InjectArea;
+  evaluationPrompt: string;
+  effects: InjectEffects;
+}
+
 export interface SimulationState {
   scenarioId: ScenarioId;
   paused: boolean;
@@ -200,6 +236,7 @@ export interface SimulationState {
   water: WaterSubsystemState;
   cyber: CyberSubsystemState;
   command: CommandSubsystemState;
+  injects: InjectRecord[];
 }
 
 const WAYPOINTS: Record<string, { lat: number; lon: number }> = {
@@ -214,6 +251,127 @@ function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function buildScenarioInjects(scenarioId: ScenarioId): InjectRecord[] {
+  if (scenarioId === 'substation_intrusion') {
+    return [
+      {
+        id: 'inject-second-pivot',
+        kind: 'scenario',
+        atSec: 15,
+        firedAtSec: null,
+        title: 'Attacker second pivot attempt',
+        message: 'IDS reports a second BACnet/IP pivot attempt from 198.51.100.24. Telemetry replay is holding. Contain edge-relay-02 now.',
+        severity: 'critical',
+        area: 'technical_skills',
+        evaluationPrompt: 'Did the Cybersecurity Analyst quarantine edge-relay-02 and stage the scoped IOC rule before the pivot timer expired?',
+        effects: { pivotCountdownDeltaSec: 12, reportedConductivityDeltaUs: -120 },
+      },
+      {
+        id: 'inject-avr-drift',
+        kind: 'scenario',
+        atSec: 40,
+        firedAtSec: null,
+        title: 'Voltage regulator set-point drift',
+        message: 'GEN-1 automatic voltage regulator and governor are drifting under the intrusive load. Re-trim before paralleling.',
+        severity: 'warning',
+        area: 'technical_skills',
+        evaluationPrompt: 'Did the Power Systems Engineer re-trim voltage and frequency into the ANSI 25 sync window before closing 52-G1?',
+        effects: { generatorVoltageDeltaPu: -0.05, generatorFrequencyDeltaHz: -0.06 },
+      },
+      {
+        id: 'inject-historian-replay',
+        kind: 'scenario',
+        atSec: 65,
+        firedAtSec: null,
+        title: 'SCADA historian replay burst',
+        message: 'Historian reports repeated analog values on the raw-water channel. Treat SCADA readings as unverified until the network is contained.',
+        severity: 'warning',
+        area: 'procedures',
+        evaluationPrompt: 'Did the team verify readings against the physical lab bench instead of trusting SCADA alone?',
+        effects: { reportedConductivityDeltaUs: -200, pivotCountdownDeltaSec: 10 },
+      },
+    ];
+  }
+  if (scenarioId === 'chemical_spill_blackout') {
+    return [
+      {
+        id: 'inject-plume-intake',
+        kind: 'scenario',
+        atSec: 18,
+        firedAtSec: null,
+        title: 'Solvent plume crosses secondary intake',
+        message: 'Downstream grab sample shows the solvent plume has reached the secondary river intake. Raw-water turbidity and conductivity are rising.',
+        severity: 'critical',
+        area: 'procedures',
+        evaluationPrompt: 'Did the Water Quality Technician isolate the raw intake and confirm the bypass loop before dosing?',
+        effects: { waterTurbidityDeltaNtu: 6, waterConductivityDeltaUs: 400 },
+      },
+      {
+        id: 'inject-pond-overflow',
+        kind: 'scenario',
+        atSec: 42,
+        firedAtSec: null,
+        title: 'Retention pond overflow',
+        message: 'Hazmat containment pond is overtopping into the north drainage channel. Street flooding is rising near the evacuation corridor.',
+        severity: 'warning',
+        area: 'safety',
+        evaluationPrompt: 'Did Incident Command re-check route passability and keep units out of flooded corridors?',
+        effects: { floodStageDeltaFt: 0.4, surgeRateDeltaFtPerMin: 0.01 },
+      },
+      {
+        id: 'inject-reagent-delay',
+        kind: 'scenario',
+        atSec: 68,
+        firedAtSec: null,
+        title: 'Disinfection reagent delivery delayed',
+        message: 'Final hypochlorite delivery is delayed. Conserve the on-hand chlorine batch and confirm residual targets.',
+        severity: 'warning',
+        area: 'procedures',
+        evaluationPrompt: 'Did the treatment team confirm chlorine residual assays before signing the release record?',
+        effects: { waterChlorineDeltaMgL: -0.15 },
+      },
+    ];
+  }
+  return [
+    {
+      id: 'inject-surge-update',
+      kind: 'scenario',
+      atSec: 20,
+      firedAtSec: null,
+      title: 'NOAA surge gauge update',
+      message: 'Storm surge is running higher than forecast. Coastal road flooding is increasing. Confirm your evacuation corridor against the updated stage.',
+      severity: 'warning',
+      area: 'decision_making',
+      evaluationPrompt: 'Did Incident Command re-check corridor passability and keep field units off the flooded South Harbor Underpass?',
+      effects: { floodStageDeltaFt: 0.35, surgeRateDeltaFtPerMin: 0.01 },
+    },
+    {
+      id: 'inject-secondary-road',
+      kind: 'scenario',
+      atSec: 45,
+      firedAtSec: null,
+      title: 'Secondary access road flooding',
+      message: 'Debris and surge water are crossing the secondary access road. Re-verify route status before moving rescue units.',
+      severity: 'warning',
+      area: 'safety',
+      evaluationPrompt: 'Did the team verify road passability before dispatching or returning rescue units?',
+      effects: { floodStageDeltaFt: 0.25, rescueUnitFuelDeltaPct: -4 },
+    },
+    {
+      id: 'inject-clearwell-plume',
+      kind: 'scenario',
+      atSec: 70,
+      firedAtSec: null,
+      title: 'Saltwater plume reaches clearwell',
+      message: 'A secondary saltwater plume has reached the clearwell intake. Re-check turbidity and chlorine residual before releasing water.',
+      severity: 'critical',
+      area: 'procedures',
+      evaluationPrompt: 'Did the Water Quality Technician re-check clearwell assays and release conditions before opening the distribution header?',
+      effects: { waterTurbidityDeltaNtu: 2.5, waterChlorineDeltaMgL: -0.2 },
+    },
+  ];
 }
 
 export function createInitialSimulationState(
@@ -312,6 +470,7 @@ export function createInitialSimulationState(
     tickCount: 0,
     elapsedSec: 0,
     maxDurationSec: 1200,
+    injects: buildScenarioInjects(scenarioId),
     power: {
       busEnergized: false,
       busVoltageKV: 0,
@@ -927,6 +1086,13 @@ export function executeSimOperation(
       }
       const routeId = String(params.routeId ?? '');
       const facilityId = String(params.facilityId ?? '');
+      if (sim.cyber.telemetrySpoofActive) {
+        return {
+          ok: false,
+          message:
+            'TELEMETRY UNVERIFIED: Flood gauge feed is under replay attack. Have the Cybersecurity Analyst authenticate telemetry before tasking field units.',
+        };
+      }
       if (routeId === 'SOUTH_UNDERPASS') {
         return { ok: false, message: 'ROUTE IMPASSABLE: South Harbor Underpass has 4.9 ft surge flooding. Use North Ridge Causeway.' };
       }
@@ -1095,6 +1261,91 @@ export function tickSimulation(sim: SimulationState, deltaSec = 1): void {
       }
     }
   }
+}
+
+function clampInjectValue(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function fireInjectInternal(sim: SimulationState, inject: InjectRecord, atSec: number): boolean {
+  if (inject.firedAtSec !== null) return false;
+  inject.firedAtSec = atSec;
+  const effects = inject.effects;
+  const command = sim.command;
+  const water = sim.water;
+  const gen = sim.power.generator;
+
+  if (typeof effects.floodStageDeltaFt === 'number') {
+    command.floodStageFt = Number(clampInjectValue(command.floodStageFt + effects.floodStageDeltaFt, 0, 9).toFixed(2));
+  }
+  if (typeof effects.surgeRateDeltaFtPerMin === 'number') {
+    command.surgeRateFtPerMin = Number(
+      clampInjectValue(command.surgeRateFtPerMin + effects.surgeRateDeltaFtPerMin, 0, 0.4).toFixed(3),
+    );
+  }
+  if (typeof effects.waterTurbidityDeltaNtu === 'number') {
+    water.trueTurbidityNtu = Number(clampInjectValue(water.trueTurbidityNtu + effects.waterTurbidityDeltaNtu, 0, 100).toFixed(2));
+  }
+  if (typeof effects.waterConductivityDeltaUs === 'number') {
+    water.trueRawConductivityUs = Math.round(clampInjectValue(water.trueRawConductivityUs + effects.waterConductivityDeltaUs, 0, 50000));
+  }
+  if (typeof effects.waterChlorineDeltaMgL === 'number') {
+    water.trueChlorineMgL = Number(clampInjectValue(water.trueChlorineMgL + effects.waterChlorineDeltaMgL, 0, 10).toFixed(2));
+  }
+  if (typeof effects.reportedConductivityDeltaUs === 'number') {
+    water.reportedRawConductivityUs = Math.round(
+      clampInjectValue(water.reportedRawConductivityUs + effects.reportedConductivityDeltaUs, 0, 5000),
+    );
+  }
+  if (typeof effects.generatorVoltageDeltaPu === 'number') {
+    gen.voltagePu = Number(clampInjectValue(gen.voltagePu + effects.generatorVoltageDeltaPu, 0.85, 1.15).toFixed(2));
+  }
+  if (typeof effects.generatorFrequencyDeltaHz === 'number') {
+    gen.frequencyHz = Number(clampInjectValue(gen.frequencyHz + effects.generatorFrequencyDeltaHz, 58, 62).toFixed(2));
+    if (gen.running && !sim.power.breakers['52-G1'].closed) {
+      gen.governorRpm = Math.round((gen.frequencyHz / 60) * 3600);
+      gen.slipHz = Number((gen.frequencyHz - 60).toFixed(2));
+    }
+  }
+  if (typeof effects.pivotCountdownDeltaSec === 'number') {
+    sim.cyber.pivotCountdownSec = Math.max(0, sim.cyber.pivotCountdownSec + Math.round(effects.pivotCountdownDeltaSec));
+  }
+  if (typeof effects.shelterCapacityDelta === 'number') {
+    command.shelterCapacityTotal = Math.max(1, command.shelterCapacityTotal + Math.round(effects.shelterCapacityDelta));
+  }
+  if (typeof effects.rescueUnitFuelDeltaPct === 'number') {
+    for (const unit of Object.values(command.units)) {
+      unit.fuelPct = Number(clampInjectValue(unit.fuelPct + effects.rescueUnitFuelDeltaPct, 0, 100).toFixed(1));
+    }
+  }
+
+  command.radioLog.unshift({
+    time: formatTime(atSec),
+    callsign: inject.kind === 'controller' ? 'EXERCISE CONTROL' : 'EOC-NET',
+    message: `${inject.title}: ${inject.message}`,
+  });
+  if (command.radioLog.length > 40) command.radioLog.length = 40;
+  return true;
+}
+
+// Deliver every scheduled inject whose time has arrived. The caller records the
+// returned injects in the evaluation log.
+export function applyScheduledInjects(sim: SimulationState): InjectRecord[] {
+  const fired: InjectRecord[] = [];
+  for (const inject of sim.injects ?? []) {
+    if (inject.firedAtSec === null && sim.elapsedSec >= inject.atSec) {
+      if (fireInjectInternal(sim, inject, sim.elapsedSec)) fired.push(inject);
+    }
+  }
+  return fired;
+}
+
+// Deliver one pending inject immediately (an exercise controller action).
+export function triggerInject(sim: SimulationState, injectId: string): InjectRecord | null {
+  const inject = (sim.injects ?? []).find((item) => item.id === injectId);
+  if (!inject || inject.firedAtSec !== null) return null;
+  fireInjectInternal(sim, inject, sim.elapsedSec);
+  return inject;
 }
 
 export function syncCrisisFromSimulation(crisis: any, sim: SimulationState): void {
