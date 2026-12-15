@@ -33,11 +33,39 @@ jobs:
       - name: Build desktop bundles
         run: npm run build:desktop
 
+      - name: Check Windows signing secrets
+        id: signing
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $hasLink = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)
+          if ($hasLink -and -not $hasPassword) {
+            throw 'WIN_CSC_LINK is set, but WIN_CSC_KEY_PASSWORD is missing.'
+          }
+          if ($hasPassword -and -not $hasLink) {
+            throw 'WIN_CSC_KEY_PASSWORD is set, but WIN_CSC_LINK is missing.'
+          }
+          $enabled = $hasLink -and $hasPassword
+          "enabled=$($enabled.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($enabled) {
+            Write-Host 'Windows signing secrets are set. The app and installer will be signed.'
+          } else {
+            Write-Host 'Windows signing secrets are not set. The installer will stay unsigned.'
+          }
+
       - name: Package Windows NSIS installer
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npx electron-builder --win nsis --x64 --publish never
 
       - name: Verify installer, Start menu entry, and icons
         shell: powershell
+        env:
+          EXPECT_SIGNED: ${{ steps.signing.outputs.enabled }}
         run: |
           $ErrorActionPreference = 'Stop'
           $installer = Get-ChildItem 'release' -Filter '*.exe' -File |
@@ -47,12 +75,17 @@ jobs:
             throw 'NSIS installer was not produced.'
           }
           Write-Host "Installer: $($installer.FullName) ($($installer.Length) bytes)"
+          $verifyArgs = @{
+            Installer = $installer.FullName
+            ExeName = 'blackout-protocol.exe'
+            OutputDir = 'ci-output'
+            SummaryPath = $env:GITHUB_STEP_SUMMARY
+          }
+          if ($env:EXPECT_SIGNED -eq 'true') {
+            $verifyArgs.ExpectSigned = $true
+          }
           try {
-            & .\scripts\windows-verify.ps1 `
-              -Installer $installer.FullName `
-              -ExeName 'blackout-protocol.exe' `
-              -OutputDir 'ci-output' `
-              -SummaryPath $env:GITHUB_STEP_SUMMARY
+            & .\scripts\windows-verify.ps1 @verifyArgs
           } catch {
             Write-Host $_
             exit 1

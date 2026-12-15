@@ -15,8 +15,9 @@ optional Exercise Controller.
 - Historical playback.
 - Validated HSEEP evaluation criteria. The after-action report uses simple
   rules built from recorded actions; it is not a validated HSEEP method.
-- Code signing for the Windows installer. The unsigned NSIS installer was
-  built and checked on a Windows CI runner; Windows SmartScreen may warn.
+- A default code-signing certificate. The Windows workflow signs the installer
+  when repository certificate secrets are set and keeps it unsigned when they
+  are not. An unsigned installer may trigger Windows SmartScreen warnings.
 - A click-through check of the Windows Start menu and taskbar on a physical
   desktop. The shortcut and window icon were checked on the Windows CI runner;
   see the desktop build section below.
@@ -88,6 +89,17 @@ uninstall registry entry, installed files, Start Menu shortcut, app and
 window icons, app launch, local health, Socket.IO link, and clean exit. It
 uploads the installer and verification images as the
 `blackout-protocol-windows` artifact. See `PATCH-NOTES-PHASE-8.md`.
+
+Windows code signing is optional. Add two repository secrets:
+
+- `WIN_CSC_LINK` — the base64-encoded `.pfx` code signing certificate.
+- `WIN_CSC_KEY_PASSWORD` — the certificate password.
+
+When both secrets are present, CI signs the app and the NSIS installer and
+checks that both signatures are valid. When both secrets are absent, CI builds
+and checks an unsigned installer. If only one secret is set, the workflow
+stops with an error. Keep the certificate and password in repository secrets,
+not in the repository files. See `PATCH-NOTES-PHASE-9.md`.
 
 ## Scenarios and injects
 
@@ -173,7 +185,8 @@ This runs three scripts in order (about four minutes total):
 Electron packaging has separate checks: see `PATCH-NOTES-PHASE-6.md` for the
 build commands and launch results, `PATCH-NOTES-PHASE-7.md` for the app icon,
 desktop entry, and dependency size measurements, and `PATCH-NOTES-PHASE-8.md`
-for the Windows NSIS installer and CI verification.
+for the Windows NSIS installer and CI verification, and `PATCH-NOTES-PHASE-9.md`
+for optional Windows code signing.
 
 Each script exits non-zero on a failed assertion. Run them one at a time with
 `node scripts/<name>.mjs` if needed.

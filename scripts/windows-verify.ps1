@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [string]$ExeName = 'blackout-protocol.exe',
   [string]$OutputDir = 'ci-output',
-  [string]$SummaryPath = ''
+  [string]$SummaryPath = '',
+  [switch]$ExpectSigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,6 +99,24 @@ function Get-BitmapStats {
     NonTransparent = $nonTransparent
     Dark = $dark
     Orange = $orange
+  }
+}
+
+function Get-SignatureInfo {
+  param([string]$TargetPath)
+  $signature = Get-AuthenticodeSignature -LiteralPath $TargetPath
+  $subject = ''
+  $thumbprint = ''
+  if ($null -ne $signature.SignerCertificate) {
+    $subject = $signature.SignerCertificate.Subject
+    $thumbprint = $signature.SignerCertificate.Thumbprint
+  }
+  return [pscustomobject]@{
+    Status = [string]$signature.Status
+    StatusMessage = [string]$signature.StatusMessage
+    Subject = $subject
+    Thumbprint = $thumbprint
+    SignatureType = [string]$signature.SignatureType
   }
 }
 
@@ -229,6 +248,13 @@ try {
   }
   Add-Check $isPe "Installer is a valid Windows PE executable"
   $installerVersion = $installerItem.VersionInfo
+  $installerSignature = Get-SignatureInfo -TargetPath $installerItem.FullName
+  if ($ExpectSigned) {
+    Add-Check ($installerSignature.Status -eq 'Valid') "Installer has a valid Authenticode signature (status=$($installerSignature.Status), signer='$($installerSignature.Subject)')"
+    Add-Check (-not [string]::IsNullOrWhiteSpace($installerSignature.Subject)) "Installer signature includes a signer certificate"
+  } else {
+    Add-Check ($installerSignature.Status -eq 'NotSigned') "Installer is unsigned as expected (status=$($installerSignature.Status))"
+  }
   Write-Host "Installer filename: $($installerItem.Name)"
   Write-Host "Installer version info: ProductName='$($installerVersion.ProductName)' FileVersion='$($installerVersion.FileVersion)' ProductVersion='$($installerVersion.ProductVersion)'"
 
@@ -287,6 +313,13 @@ try {
   $exeVersion = (Get-Item -LiteralPath $installedExe).VersionInfo
   Write-Host "Installed exe version info: ProductName='$($exeVersion.ProductName)' FileVersion='$($exeVersion.FileVersion)' ProductVersion='$($exeVersion.ProductVersion)'"
   Add-Check (-not [string]::IsNullOrWhiteSpace($exeVersion.ProductName)) "Installed executable has product version metadata"
+  $exeSignature = Get-SignatureInfo -TargetPath $installedExe
+  if ($ExpectSigned) {
+    Add-Check ($exeSignature.Status -eq 'Valid') "Installed executable has a valid Authenticode signature (status=$($exeSignature.Status), signer='$($exeSignature.Subject)')"
+  } else {
+    Add-Check ($exeSignature.Status -eq 'NotSigned') "Installed executable is unsigned as expected (status=$($exeSignature.Status))"
+  }
+  Emit-Notice 'Code signing' ("expectSigned={0}; installerStatus={1}; installerSigner={2}; exeStatus={3}; exeSigner={4}" -f [bool]$ExpectSigned, $installerSignature.Status, $installerSignature.Subject, $exeSignature.Status, $exeSignature.Subject)
 
   # Start menu entry.
   $shortcut = Find-ShortcutToExe -InstalledExe $installedExe
