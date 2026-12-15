@@ -25,8 +25,8 @@
 The job passed all checks. The workflow run was on a GitHub Actions
 `windows-latest` runner.
 
-- Installer: `Blackout-Protocol-Setup-1.0.0.exe`, 123,177,604 bytes, valid
-  Windows PE file.
+- Installer: `Blackout-Protocol-Setup-1.0.0.exe`, about 123 MB, valid Windows
+  PE file.
 - Silent install: exit code 0. Installed to
   `C:\Users\runneradmin\AppData\Local\Programs\blackout-protocol-client`.
 - Uninstall registry entry: `BLACKOUT PROTOCOL`, version `1.0.0`.
