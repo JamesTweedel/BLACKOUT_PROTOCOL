@@ -1,0 +1,77 @@
+name: Windows signing self-test
+
+on:
+  push:
+    branches:
+      - 'freebuff/**'
+
+permissions:
+  contents: read
+
+jobs:
+  signed:
+    name: Signed NSIS installer self-test
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build desktop bundles
+        run: npm run build:desktop
+
+      - name: Create ephemeral self-signed certificate
+        shell: pwsh
+        run: |
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject 'CN=Blackout Protocol CI Self-Test' `
+            -KeyExportPolicy Exportable `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -NotAfter (Get-Date).AddDays(2)
+          $cerPath = Join-Path $env:RUNNER_TEMP 'selftest.cer'
+          Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
+          $password = [Guid]::NewGuid().ToString('N')
+          $securePassword = ConvertTo-SecureString -String $password -AsPlainText -Force
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'selftest.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $securePassword | Out-Null
+          $base64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($pfxPath))
+          Add-Content -Path $env:GITHUB_ENV -Value "WIN_CSC_LINK=$base64"
+          Add-Content -Path $env:GITHUB_ENV -Value "WIN_CSC_KEY_PASSWORD=$password"
+          Write-Host 'Ephemeral self-signed code signing certificate created and trusted for this runner.'
+
+      - name: Package signed Windows NSIS installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Verify signed installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem 'release' -Filter '*.exe' -File |
+            Where-Object { $_.Name -notlike 'Uninstall*' } |
+            Select-Object -First 1
+          if (-not $installer) {
+            throw 'NSIS installer was not produced.'
+          }
+          Write-Host "Installer: $($installer.FullName) ($($installer.Length) bytes)"
+          try {
+            & .\scripts\windows-verify.ps1 `
+              -Installer $installer.FullName `
+              -ExeName 'blackout-protocol.exe' `
+              -OutputDir 'ci-output' `
+              -SummaryPath $env:GITHUB_STEP_SUMMARY `
+              -ExpectSigned
+          } catch {
+            Write-Host $_
+            exit 1
+          }
