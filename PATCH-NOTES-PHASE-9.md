@@ -29,11 +29,17 @@ checks and the `Code signing` check annotation are in
 
 ## 2. Verification
 
-- The unsigned CI path ran on `windows-latest` with no signing secrets. The
-  installer and installed executable reported `NotSigned`, and all existing
-  installer, Start Menu, icon, and app checks still passed.
-- The signed path has not been run with a real code signing certificate in this
-  environment. Add the two repository secrets to enable it.
+- Unsigned CI path: ran on `windows-latest` with no signing secrets. The
+  installer and installed executable reported `NotSigned`. All installer,
+  Start Menu, icon, and app checks passed.
+- Signed CI path: ran on `windows-latest` with a temporary self-signed
+  certificate generated only for that test run. The installer and installed
+  executable reported `Valid` with signer
+  `CN=Blackout Protocol CI Self-Test`. The silent install, Start Menu, icon,
+  and app checks passed. The temporary test workflow and certificate were not
+  kept.
+- A real certificate authority certificate and Windows SmartScreen reputation
+  were not tested. Add the two repository secrets to enable real signing.
 - The installer is signed only if the supplied certificate is trusted by
   Windows. An untrusted or expired certificate fails the signature check.
 - Windows SmartScreen warnings depend on the certificate reputation. Signing
