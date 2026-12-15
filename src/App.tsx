@@ -67,6 +67,33 @@ function Toaster() {
 type SetupAck = { ok: true; room: RoomState; playerId: string; reconnectToken: string } | { ok: false; error: string };
 type RoomAck = { ok: true; room: RoomState } | { ok: false; error: string };
 type StoredSession = { roomCode: string; playerId: string; reconnectToken: string; playerName: string };
+type DesktopLanAddress = {
+  interfaceName: string;
+  address: string;
+  url: string | null;
+};
+type DesktopNetworkStatus = {
+  lanEnabled: boolean;
+  configured: boolean;
+  restartRequired: boolean;
+  bindAddress: string;
+  port: number;
+  localUrl: string | null;
+  lanIp: string | null;
+  lanUrl: string | null;
+  lanAddresses?: DesktopLanAddress[];
+  accessCode: string | null;
+};
+type DesktopBridge = {
+  getNetworkStatus: () => Promise<DesktopNetworkStatus>;
+  setLanMode: (enabled: boolean) => Promise<DesktopNetworkStatus>;
+  restartApp: () => Promise<{ ok: boolean }>;
+};
+declare global {
+  interface Window {
+    blackoutDesktop?: DesktopBridge;
+  }
+}
 type GameContextValue = {
   socket: Socket | null;
   connected: boolean;
@@ -440,19 +467,110 @@ function MainMenu() {
 
 function SettingsPanel() {
   const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('blackout-motion') === 'reduced');
+  const desktop = window.blackoutDesktop;
+  const [network, setNetwork] = useState<DesktopNetworkStatus | null>(null);
+  const [networkError, setNetworkError] = useState('');
+  const [networkBusy, setNetworkBusy] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const copyTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     document.documentElement.dataset.motion = reduceMotion ? 'reduced' : 'full';
   }, [reduceMotion]);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  useEffect(() => {
+    if (!desktop) return;
+    let cancelled = false;
+    void desktop.getNetworkStatus()
+      .then((status) => { if (!cancelled) setNetwork(status); })
+      .catch(() => { if (!cancelled) setNetworkError('Could not read the classroom network setting.'); });
+    return () => { cancelled = true; };
+  }, [desktop]);
   const toggleMotion = () => {
     const next = !reduceMotion;
     setReduceMotion(next);
     localStorage.setItem('blackout-motion', next ? 'reduced' : 'full');
   };
+  const applyLanMode = async (enabled: boolean) => {
+    if (!desktop) return;
+    setNetworkBusy(true);
+    setNetworkError('');
+    try {
+      setNetwork(await desktop.setLanMode(enabled));
+    } catch {
+      setNetworkError('Could not save the classroom network setting.');
+    } finally {
+      setNetworkBusy(false);
+    }
+  };
+  const restartApp = async () => {
+    if (!desktop) return;
+    setNetworkError('');
+    try {
+      await desktop.restartApp();
+    } catch {
+      setNetworkError('Restart the app manually to apply the setting.');
+    }
+  };
+  const copyValue = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedField(null), 1800);
+    } catch {
+      setNetworkError('Clipboard access is unavailable. Select the text to copy it manually.');
+    }
+  };
   return <div>
     <p className="help-copy">Local interface preferences for this command station.</p>
     <div className="help-step"><Settings2 size={16} color="#00cfe8" /><div style={{ flex: 1 }}><strong>Reduced motion</strong><span>Use a quieter transition profile on this device.</span></div><button className={`segment ${reduceMotion ? 'active' : ''}`} aria-pressed={reduceMotion} data-testid="toggle-motion" onClick={toggleMotion}>{reduceMotion ? 'ON' : 'OFF'}</button></div>
     <div className="help-step"><div style={{ flex: 1 }}><strong>Interface audio</strong><span>Audio cues are not used during the setup and lobby phase.</span></div><span className="role-state">INACTIVE</span></div>
-    <div className="status-banner"><LockKeyhole size={14} />Preferences are stored on this device only.</div>
+    {desktop && <>
+      <div className="help-step">
+        <Signal size={16} color="#00cfe8" />
+        <div style={{ flex: 1 }}>
+          <strong>{network ? (network.lanEnabled ? 'Classroom network ON' : 'Local only') : 'Classroom network'}</strong>
+          <span>{network ? (network.lanEnabled ? `Listening on ${network.bindAddress}. Guests need the access code.` : 'Only this computer can connect. Turn on classroom mode for other devices.') : 'Checking classroom network state.'}</span>
+        </div>
+        {network && <button type="button" className={`segment ${network.configured ? 'active' : ''}`} aria-pressed={network.configured} data-testid="toggle-classroom-network" disabled={networkBusy} onClick={() => void applyLanMode(!network.configured)}>{networkBusy ? 'SAVING' : network.configured ? 'ON' : 'OFF'}</button>}
+      </div>
+      {network?.lanEnabled && <>
+        <div className="field-label">Classroom addresses</div>
+        {(network.lanAddresses ?? []).length > 0 ? (
+          <div style={{ display: 'grid', gap: 10 }} data-testid="list-classroom-urls">
+            {(network.lanAddresses ?? []).map((entry, index) => {
+              if (!entry.url) return null;
+              const fieldKey = `url-${entry.address}`;
+              const urlTestId = index === 0 ? 'text-classroom-url' : `text-classroom-url-${index}`;
+              const copyTestId = index === 0 ? 'button-copy-classroom-url' : `button-copy-classroom-url-${index}`;
+              return <div key={entry.address} style={{ display: 'grid', gap: 4 }}>
+                <div className="room-meta">{entry.interfaceName || 'Local network'}</div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <code style={{ flex: 1, padding: '10px 12px', background: '#0d171d', border: '1px solid #1d303a', borderRadius: 6, overflowWrap: 'anywhere', color: '#d8f8ff' }} data-testid={urlTestId}>{entry.url}</code>
+                  <button type="button" className="secondary-button" data-testid={copyTestId} onClick={() => void copyValue(fieldKey, entry.url ?? '')}><Copy size={14} />{copiedField === fieldKey ? 'Copied' : 'Copy'}</button>
+                </div>
+              </div>;
+            })}
+          </div>
+        ) : (
+          <div className="status-banner" data-testid="text-classroom-no-address"><Info size={14} />No usable local network address found. Connect this computer to the classroom network, then reopen settings.</div>
+        )}
+      </>}
+      {network?.lanEnabled && network.accessCode && <>
+        <div className="field-label">Classroom access code</div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <code style={{ flex: 1, padding: '10px 12px', background: '#0d171d', border: '1px solid #1d303a', borderRadius: 6, color: '#d8f8ff', letterSpacing: '.18em' }} data-testid="text-classroom-code">{network.accessCode}</code>
+          <button type="button" className="secondary-button" data-testid="button-copy-classroom-code" onClick={() => void copyValue('code', network.accessCode ?? '')}><Copy size={14} />{copiedField === 'code' ? 'Copied' : 'Copy'}</button>
+        </div>
+        <div className="status-banner" style={{ marginTop: 12 }}><ShieldAlert size={14} />Use classroom mode only on a trusted local network. The access code changes each time the app starts.</div>
+      </>}
+      {network?.restartRequired && <>
+        <div className="status-banner" style={{ marginTop: 12 }} data-testid="status-classroom-restart"><Info size={14} />Restart the app to apply the classroom network change.</div>
+        <button type="button" className="secondary-button full-button" style={{ marginTop: 9 }} data-testid="button-restart-app" onClick={() => void restartApp()}>Restart app</button>
+      </>}
+      {networkError && <div className="form-error" data-testid="text-network-error">{networkError}</div>}
+    </>}
+    <div className="status-banner" style={{ marginTop: 12 }}><LockKeyhole size={14} />Preferences are stored on this device only.</div>
   </div>;
 }
 

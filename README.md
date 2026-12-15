@@ -62,14 +62,38 @@ npm install
 npm run start:desktop        # build desktop bundles and run with Electron
 npm run package:desktop      # build an unpacked app in release/linux-unpacked
 npm run dist:desktop         # build the configured installer (AppImage on Linux)
+npm run test:desktop         # check file containment, the LAN gate, and Socket.IO rules
 ```
 
 `desktop/main.cjs` starts a local HTTP and Socket.IO server on a random port,
 serves the bundled UI, loads `artifacts/api-server/dist/lib/operations.cjs`, and
-opens a window at `http://127.0.0.1:<port>`. The packaged `app.asar` includes
-`desktop/main.cjs`, the UI bundle, the operations bundle, the app icon, and
-production modules such as `socket.io`. Browser-only packages are development
-dependencies because Vite bundles them into the UI.
+opens a window at `http://127.0.0.1:<port>`. The server binds to `127.0.0.1` by
+default, so other devices cannot connect. `desktop/server.cjs` resolves every
+static request inside the UI bundle, rejects path traversal and symlink
+escapes, checks the host and socket origin, and does not expose server error
+details to network clients. The packaged `app.asar` includes
+`desktop/main.cjs`, `desktop/preload.cjs`, `desktop/server.cjs`, the UI bundle,
+the operations bundle, the app icon, and production modules such as `socket.io`.
+Browser-only packages are development dependencies because Vite bundles them
+into the UI.
+
+### Classroom network mode
+
+For classroom use, open **System settings** and turn on **Classroom network**.
+Restart the app to apply the change. The server then binds to all local network
+interfaces (`0.0.0.0`) on the same random port. The settings panel shows every
+usable local IPv4 address (`http://<lan-ip>:<port>`) with its interface label
+and copy button, so the host can pick an address that guests can reach. It
+also shows a random 8-character access code. The code is generated for each
+launch and stays in memory.
+
+Guests open the classroom address in a browser and enter the access code. The
+server rejects unauthenticated file, API, and Socket.IO requests, rate limits
+wrong codes, and requires same-origin Socket.IO connections. The host window on
+`127.0.0.1` does not need the code. The setting is saved in the desktop app's
+user data folder. Use this mode only on a trusted local network: classroom
+traffic uses plain HTTP, not HTTPS. The server does not enable classroom mode
+unless the host turns it on.
 
 The app icon lives in `build/` (`icon.svg`, `icon.png` for Linux, and
 `icon.ico` for Windows). The Linux desktop entry is

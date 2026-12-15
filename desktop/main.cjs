@@ -1,38 +1,16 @@
-const { app, BrowserWindow, dialog } = require('electron');
+'use strict';
+
+const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const path = require('node:path');
-const http = require('node:http');
-const os = require('node:os');
 const fs = require('node:fs');
 const { Server: SocketServer } = require('socket.io');
+const { createDesktopServer } = require('./server.cjs');
 
 let serverInstance = null;
 let mainWindow = null;
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-};
-
-function getLanIp() {
-  const nets = os.networkInterfaces();
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        return net.address;
-      }
-    }
-  }
-  return '127.0.0.1';
-}
+let localOrigin = null;
+let lanConfigured = false;
+let lanActive = false;
 
 function resolveAppPaths() {
   const baseDir = app.isPackaged ? app.getAppPath() : path.resolve(__dirname, '..');
@@ -40,6 +18,87 @@ function resolveAppPaths() {
   const opsPath = path.join(baseDir, 'artifacts', 'api-server', 'dist', 'lib', 'operations.cjs');
   return { baseDir, distDir, opsPath };
 }
+
+function getConfigPath() {
+  return path.join(app.getPath('userData'), 'desktop-config.json');
+}
+
+function readDesktopConfig() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getConfigPath(), 'utf8'));
+    return { lanMode: parsed?.lanMode === true };
+  } catch {
+    return { lanMode: false };
+  }
+}
+
+function writeDesktopConfig(config) {
+  const configPath = getConfigPath();
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+}
+
+function networkStatusPayload() {
+  const status = serverInstance?.getNetworkStatus() ?? {
+    lanEnabled: lanActive,
+    bindAddress: lanActive ? '0.0.0.0' : '127.0.0.1',
+    port: 0,
+    localUrl: null,
+    lanIp: null,
+    lanUrl: null,
+    lanAddresses: [],
+    accessCode: null,
+  };
+  return {
+    ...status,
+    configured: lanConfigured,
+    restartRequired: lanConfigured !== lanActive,
+  };
+}
+
+function assertTrustedIpcSender(event) {
+  const contents = mainWindow?.webContents;
+  const frame = event.senderFrame;
+  if (!contents || event.sender !== contents || !frame || frame.parent !== null) {
+    throw new Error('Request rejected.');
+  }
+  if (!localOrigin || frame.origin !== localOrigin) {
+    throw new Error('Request rejected.');
+  }
+}
+
+function isLocalAppUrl(targetUrl) {
+  if (!localOrigin) return false;
+  try {
+    return new URL(targetUrl).origin === localOrigin;
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('desktop:get-network-status', (event) => {
+  assertTrustedIpcSender(event);
+  return networkStatusPayload();
+});
+
+ipcMain.handle('desktop:set-lan-mode', (event, enabled) => {
+  assertTrustedIpcSender(event);
+  if (typeof enabled !== 'boolean') {
+    throw new Error('Enter a valid classroom network setting.');
+  }
+  writeDesktopConfig({ lanMode: enabled });
+  lanConfigured = enabled;
+  return networkStatusPayload();
+});
+
+ipcMain.handle('desktop:restart-app', (event) => {
+  assertTrustedIpcSender(event);
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 75);
+  return { ok: true };
+});
 
 async function startLocalServer() {
   const { distDir, opsPath } = resolveAppPaths();
@@ -56,87 +115,22 @@ async function startLocalServer() {
     opsError = err?.stack || String(err);
   }
 
-  const httpServer = http.createServer((req, res) => {
-    const reqUrl = (req.url || '/').split('?')[0];
+  const config = readDesktopConfig();
+  lanActive = config.lanMode === true;
+  lanConfigured = lanActive;
 
-    if (reqUrl === '/api/healthz') {
-      const lanIp = getLanIp();
-      const addr = httpServer.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 4173;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        status: opsModule ? 'online' : 'degraded',
-        lanIp,
-        lanUrl: `http://${lanIp}:${port}`,
-        opsError,
-      }));
-      return;
-    }
-
-    if (reqUrl === '/api/operation/config') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (opsModule && typeof opsModule.getOperationConfig === 'function') {
-        res.end(JSON.stringify(opsModule.getOperationConfig()));
-      } else {
-        res.end(JSON.stringify({
-          minimumPlayers: 2,
-          maximumPlayers: 4,
-          roomCodeLength: 6,
-          roles: [],
-        }));
-      }
-      return;
-    }
-
-    if (reqUrl === '/api/operation/status') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (opsModule && typeof opsModule.getOperationStatus === 'function') {
-        res.end(JSON.stringify(opsModule.getOperationStatus()));
-      } else {
-        res.end(JSON.stringify({ activeRooms: 0, activeSimulationTimers: 0 }));
-      }
-      return;
-    }
-
-    // Serve static files from distDir
-    const safeRelPath = reqUrl === '/' ? 'index.html' : reqUrl.replace(/^\/+/, '');
-    let filePath = path.join(distDir, safeRelPath);
-
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(distDir, 'index.html');
-    }
-
-    if (!fs.existsSync(filePath)) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(`Missing frontend bundle at: ${filePath}\ndistDir exists: ${fs.existsSync(distDir)}`);
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const data = fs.readFileSync(filePath);
-    res.writeHead(200, { 'Content-Type': contentType });
-    res.end(data);
+  const server = createDesktopServer({
+    distDir,
+    opsModule,
+    opsError,
+    lanEnabled: lanActive,
+    SocketServer,
   });
-
-  const io = new SocketServer(httpServer, {
-    path: '/socket.io',
-    cors: { origin: '*' },
-  });
-
-  if (opsModule && typeof opsModule.registerOperationHandlers === 'function') {
-    opsModule.registerOperationHandlers(io);
-  }
-
-  await new Promise((resolve, reject) => {
-    httpServer.once('error', reject);
-    httpServer.listen(0, '0.0.0.0', () => resolve());
-  });
-
-  serverInstance = httpServer;
-  const addr = httpServer.address();
-  const port = typeof addr === 'object' && addr ? addr.port : 4173;
-  return `http://127.0.0.1:${port}`;
+  await server.listen(0);
+  serverInstance = server;
+  const localUrl = server.getNetworkStatus().localUrl;
+  localOrigin = localUrl ? new URL(localUrl).origin : null;
+  return localUrl;
 }
 
 async function createWindow() {
@@ -154,9 +148,18 @@ async function createWindow() {
     backgroundColor: '#070b0e',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(baseDir, 'desktop', 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (!isLocalAppUrl(navigationUrl)) event.preventDefault();
+  });
+  mainWindow.webContents.on('will-redirect', (event, redirectUrl) => {
+    if (!isLocalAppUrl(redirectUrl)) event.preventDefault();
   });
 
   // Surface any renderer crash or JS error directly on screen instead of a silent blank window.
@@ -201,9 +204,10 @@ app.whenReady().then(createWindow).catch((err) => {
 });
 
 app.on('window-all-closed', () => {
-  if (serverInstance) {
-    serverInstance.close();
-    serverInstance = null;
+  const server = serverInstance;
+  serverInstance = null;
+  if (server) {
+    void server.close();
   }
   if (process.platform !== 'darwin') {
     app.quit();
