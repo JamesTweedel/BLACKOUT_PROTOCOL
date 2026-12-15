@@ -1149,3 +1149,225 @@ export function StrategistWorkstation({
     </section>
   );
 }
+
+
+// ============================================================================
+// 5. EXERCISE CONTROLLER — INJECT DELIVERY, SCHEDULE & EVALUATION LOG
+// ============================================================================
+const CONTROLLER_EFFECT_PRESETS: Record<string, { label: string; effects: Record<string, number> }> = {
+  none: { label: 'Message only', effects: {} },
+  surge: { label: 'Flood stage +0.35 ft', effects: { floodStageDeltaFt: 0.35 } },
+  turbidity: { label: 'Raw turbidity +5 NTU', effects: { waterTurbidityDeltaNtu: 5 } },
+  voltage: { label: 'Generator voltage -0.05 pu', effects: { generatorVoltageDeltaPu: -0.05 } },
+  pivot: { label: 'Cyber pivot timer +15 s', effects: { pivotCountdownDeltaSec: 15 } },
+  fuel: { label: 'Rescue unit fuel -8%', effects: { rescueUnitFuelDeltaPct: -8 } },
+};
+
+export function ControllerWorkstation({
+  mission,
+  simulation,
+  disabled,
+  actionPending,
+  onControllerInject,
+}: {
+  mission: any;
+  simulation: any;
+  disabled: boolean;
+  actionPending?: boolean;
+  onControllerInject?: (payload: Record<string, unknown>) => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [message, setMessage] = useState('');
+  const [severity, setSeverity] = useState<'info' | 'warning' | 'critical'>('warning');
+  const [area, setArea] = useState('decision_making');
+  const [delaySec, setDelaySec] = useState('0');
+  const [preset, setPreset] = useState('none');
+  const [prompt, setPrompt] = useState('');
+
+  if (!simulation) {
+    return (
+      <section className="ws-card">
+        <PanelHead icon={<Radio size={19} />} name="EXERCISE CONTROL // INJECT DELIVERY" sub="EXERCISE CONTROLLER · INITIALIZING" />
+        <p className="ws-note">Awaiting server simulation state snapshot...</p>
+      </section>
+    );
+  }
+
+  const injects: any[] = simulation.injects ?? [];
+  const injectLog: any[] = mission?.evaluation?.injectLog ?? [];
+  const deliveredCount = injects.filter((item) => item.firedAtSec !== null).length;
+  const actionsCount = mission?.evaluation?.actions?.length ?? 0;
+  const elapsed = mission?.elapsedSeconds ?? simulation.elapsedSec ?? 0;
+  const windowSec = simulation.maxDurationSec ?? 1200;
+  const fmt = (sec: number) =>
+    `${String(Math.floor(Math.max(0, sec) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, sec) % 60)).padStart(2, '0')}`;
+  const isClosed = disabled || !!actionPending || mission?.phase === 'complete';
+
+  const submitInject = () => {
+    if (!title.trim() || !message.trim()) return;
+    onControllerInject?.({
+      title: title.trim(),
+      message: message.trim(),
+      severity,
+      area,
+      delaySec: Number(delaySec) || 0,
+      evaluationPrompt: prompt.trim(),
+      effects: CONTROLLER_EFFECT_PRESETS[preset]?.effects ?? {},
+    });
+    setTitle('');
+    setMessage('');
+    setPrompt('');
+    setDelaySec('0');
+    setPreset('none');
+  };
+
+  return (
+    <section className="ws-card ws-controller" data-testid="controller-workstation">
+      <PanelHead
+        icon={<Radio size={19} />}
+        name="EXERCISE CONTROL // INJECT DELIVERY & EVALUATION LOG"
+        sub="EXERCISE CONTROLLER · TIMED SCENARIO INJECTS, CONTROLLER INJECTS & AFTER-ACTION REVIEW"
+      />
+
+      <div className="ws-status-strip">
+        <Readout label="EXERCISE CLOCK" value={`${fmt(elapsed)} / ${fmt(windowSec)}`} status={elapsed >= windowSec ? 'bad' : 'good'} />
+        <Readout label="SCENARIO" value={(mission?.scenarioId ?? 'gulf_coast_cascade').replace(/_/g, ' ').toUpperCase()} status="good" />
+        <Readout label="INJECTS DELIVERED" value={`${deliveredCount} / ${injects.length}`} status={deliveredCount > 0 ? 'good' : 'warn'} />
+        <Readout label="RECORDED ACTIONS" value={`${actionsCount}`} status={actionsCount > 0 ? 'good' : 'warn'} />
+      </div>
+
+      {mission?.phase === 'complete' && (
+        <div className="ws-complete">
+          EXERCISE COMPLETE — the after-action report above includes the inject response review. Inject delivery is locked.
+        </div>
+      )}
+
+      <div className="ws-subhead">01 / INJECT SCHEDULE (SCENARIO TIMED INJECTS + CONTROLLER INJECTS)</div>
+      <div className="ws-controller-list">
+        {injects.length === 0 && <div className="ws-note">No injects are loaded for this scenario.</div>}
+        {injects.map((inject: any) => {
+          const delivered = inject.firedAtSec !== null;
+          return (
+            <div key={inject.id} className={`ws-inject-row ${delivered ? 'is-fired' : ''}`} data-testid={`inject-row-${inject.id}`}>
+              <div className="ws-inject-head">
+                <strong>T+{fmt(inject.atSec)} · {inject.title}</strong>
+                <span className={`ws-inject-kind kind-${inject.severity}`}>
+                  {inject.kind === 'controller' ? 'CONTROLLER' : 'SCENARIO'} · {String(inject.area).replace('_', ' ').toUpperCase()}
+                </span>
+              </div>
+              <p>{inject.message}</p>
+              <small>Evaluation prompt: {inject.evaluationPrompt}</small>
+              <div className="ws-inject-foot">
+                {delivered ? (
+                  <span>DELIVERED AT {fmt(inject.firedAtSec)}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="ws-secondary-action"
+                    data-testid={`button-deliver-${inject.id}`}
+                    disabled={isClosed}
+                    onClick={() => onControllerInject?.({ injectId: inject.id })}
+                  >
+                    DELIVER NOW
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="ws-subhead">02 / ADD A CONTROLLER INJECT</div>
+      <div className="ws-controller-form">
+        <input
+          type="text"
+          placeholder="Inject title (e.g. Gas leak near North Ridge Shelter)"
+          value={title}
+          maxLength={80}
+          disabled={isClosed}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <textarea
+          placeholder="Inject message (shown in radio traffic and the evaluation log)"
+          value={message}
+          maxLength={240}
+          rows={2}
+          disabled={isClosed}
+          onChange={(e) => setMessage(e.target.value)}
+        />
+        <div className="ws-controller-form-row">
+          <label>
+            Evaluation area
+            <select value={area} disabled={isClosed} onChange={(e) => setArea(e.target.value)}>
+              <option value="decision_making">Decision-making</option>
+              <option value="communications">Communications</option>
+              <option value="procedures">Procedures</option>
+              <option value="leadership">Leadership</option>
+              <option value="technical_skills">Technical skills</option>
+              <option value="safety">Safety</option>
+              <option value="teamwork">Teamwork</option>
+            </select>
+          </label>
+          <label>
+            Severity
+            <select value={severity} disabled={isClosed} onChange={(e) => setSeverity(e.target.value as 'info' | 'warning' | 'critical')}>
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </select>
+          </label>
+          <label>
+            Delay (seconds)
+            <input type="number" min="0" max="600" value={delaySec} disabled={isClosed} onChange={(e) => setDelaySec(e.target.value)} />
+          </label>
+          <label>
+            State effect
+            <select value={preset} disabled={isClosed} onChange={(e) => setPreset(e.target.value)}>
+              {Object.entries(CONTROLLER_EFFECT_PRESETS).map(([key, item]) => (
+                <option key={key} value={key}>{item.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <input
+          type="text"
+          placeholder="Evaluation prompt: what should the evaluator check after this inject?"
+          value={prompt}
+          maxLength={240}
+          disabled={isClosed}
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+        <button
+          type="button"
+          className="ws-primary-action"
+          data-testid="button-schedule-inject"
+          disabled={isClosed || !title.trim() || !message.trim()}
+          onClick={submitInject}
+        >
+          {Number(delaySec) > 0 ? `SCHEDULE INJECT IN ${Number(delaySec)}s` : 'DELIVER INJECT NOW'}
+        </button>
+      </div>
+
+      <div className="ws-subhead">03 / EVALUATION INJECT LOG ({injectLog.length})</div>
+      <div className="ws-terminal" style={{ maxHeight: 170 }}>
+        {injectLog.length === 0 ? (
+          <div className="ws-term-out">No injects have been delivered yet.</div>
+        ) : (
+          injectLog
+            .slice()
+            .reverse()
+            .map((entry: any) => (
+              <div
+                key={entry.id}
+                className="ws-term-out"
+                style={{ color: entry.severity === 'critical' ? '#fecaca' : entry.severity === 'warning' ? '#f8dfa6' : '#b6c7d1' }}
+              >
+                [{entry.time}] {entry.kind === 'controller' ? 'EXERCISE CONTROL' : 'EOC-NET'} · {entry.title} — {entry.message}{' '}
+                <em>({String(entry.area).replace('_', ' ')})</em>
+              </div>
+            ))
+        )}
+      </div>
+    </section>
+  );
+}

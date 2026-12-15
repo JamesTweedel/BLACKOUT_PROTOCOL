@@ -1,42 +1,21 @@
 import { Router, type IRouter } from "express";
-import { GetOperationConfigResponse } from "@workspace/api-zod";
+import { getOperationConfig, getOperationStatus } from "../lib/operations";
 
 const router: IRouter = Router();
 
-router.get("/operations/config", (_req, res) => {
-  const config = GetOperationConfigResponse.parse({
-    minimumPlayers: 2,
-    maximumPlayers: 4,
-    roomCodeLength: 6,
-    roles: [
-      {
-        id: "hacker",
-        name: "Hacker",
-        specialty: "Network intelligence",
-        capability: "Trace compromised systems and expose hostile network activity.",
-      },
-      {
-        id: "engineer",
-        name: "Engineer",
-        specialty: "Grid operations",
-        capability: "Read the electrical grid and reroute power through safe circuits.",
-      },
-      {
-        id: "strategist",
-        name: "Strategist",
-        specialty: "City response",
-        capability: "Review emergency priorities, objectives, and response resources.",
-      },
-      {
-        id: "technician",
-        name: "Technician",
-        specialty: "Field repairs",
-        capability: "Inspect damaged substations and coordinate critical repairs.",
-      },
-    ],
-  });
+const sendConfig = (_req: unknown, res: { json: (body: unknown) => void }) => {
+  res.json(getOperationConfig());
+};
 
-  res.json(config);
+// The client requests /api/operation/config. Keep the older plural path as
+// an alias so existing deployments do not break.
+router.get("/operation/config", sendConfig);
+router.get("/operations/config", sendConfig);
+
+// Exposes active room / simulation timer counts for health checks and smoke
+// tests. It contains no player or session data.
+router.get("/operation/status", (_req, res) => {
+  res.json(getOperationStatus());
 });
 
 export default router;

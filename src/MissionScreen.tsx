@@ -4,6 +4,7 @@ import {
   EngineerWorkstation,
   StrategistWorkstation,
   TechnicianWorkstation,
+  ControllerWorkstation,
 } from './SpecialistWorkstations';
 import {
   Activity,
@@ -19,14 +20,15 @@ import {
 import './mission-screen.css';
 
 type RoleId = 'hacker' | 'engineer' | 'strategist' | 'technician';
+type LobbyRoleId = RoleId | 'controller';
 
 type MissionScreenProps = {
   mission: any;
   roomCode: string;
   playerName: string;
-  roleId: RoleId | null;
+  roleId: LobbyRoleId | null;
   mode: 'multiplayer' | 'solo';
-  players: Array<{ id: string; name: string; roleId: RoleId | null; connected: boolean }>;
+  players: Array<{ id: string; name: string; roleId: LobbyRoleId | null; connected: boolean }>;
   connected: boolean;
   actionPending: boolean;
   actionError?: string;
@@ -36,14 +38,16 @@ type MissionScreenProps = {
     operation: string,
     params?: Record<string, unknown>,
   ) => void;
+  onControllerInject?: (payload: Record<string, unknown>) => void;
   onLeave: () => void;
 };
 
-const ROLE_LABELS: Record<RoleId, string> = {
+const ROLE_LABELS: Record<LobbyRoleId, string> = {
   hacker: 'Cybersecurity Analyst',
   engineer: 'Power Systems Engineer',
   technician: 'Water Quality Technician',
   strategist: 'Incident Commander',
+  controller: 'Exercise Controller',
 };
 
 function formatClock(sec: number): string {
@@ -51,6 +55,146 @@ function formatClock(sec: number): string {
   const mins = Math.floor(safe / 60);
   const rem = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function AfterActionReportView({ aar }: { aar: any }) {
+  const ratingTone =
+    aar.overallRating === 'Effective' || aar.overallRating === 'Satisfactory'
+      ? 'good'
+      : aar.overallRating === 'Needs improvement'
+        ? 'warn'
+        : 'bad';
+  return (
+    <section className="ws-card ws-aar" data-testid="after-action-report">
+      <header className="ws-panel-head">
+        <div className="ws-panel-title-wrap">
+          <span className="ws-panel-icon"><ShieldAlert size={19} /></span>
+          <div>
+            <div className="ws-panel-title">AFTER-ACTION REPORT // EXERCISE ASSESSMENT</div>
+            <div className="ws-panel-sub">
+              GENERATED FROM RECORDED OPERATOR ACTIONS · {aar.outcome === 'complete' ? 'OBJECTIVES MET' : 'RESPONSE WINDOW EXPIRED'} · AAR-STYLE REVIEW, NOT A CERTIFIED HSEEP AAR
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="ws-status-strip">
+        <div className={`ws-readout status-${ratingTone}`}>
+          <span>Overall rating</span>
+          <strong>{aar.overallRating} · {aar.overallScore}/100</strong>
+        </div>
+        <div className="ws-readout">
+          <span>Time to resolution</span>
+          <strong>{formatClock(aar.elapsedSec)} / {formatClock(aar.windowSec)}</strong>
+        </div>
+        <div className="ws-readout">
+          <span>Actions recorded</span>
+          <strong>{aar.timeline.filter((t: any) => t.kind === 'action').length}</strong>
+        </div>
+        <div className="ws-readout">
+          <span>Safety interlocks</span>
+          <strong>{aar.safetyViolations.length}</strong>
+        </div>
+      </div>
+
+      <div className="ws-subhead">01 / PERFORMANCE BY EVALUATION AREA</div>
+      <div className="ws-aar-grid">
+        {aar.performance.map((item: any) => (
+          <div key={item.area} className="ws-aar-area">
+            <div className="ws-aar-area-head">
+              <span>{item.label}</span>
+              <strong>{item.score}</strong>
+            </div>
+            <div className="ws-aar-bar"><i style={{ width: `${item.score}%` }} /></div>
+            <div className="ws-aar-note">{item.note}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="ws-subhead">02 / INDIVIDUAL RESPONDER REPORTS</div>
+      <div className="ws-aar-people">
+        {aar.individuals.map((person: any) => (
+          <div key={person.playerId} className="ws-aar-person">
+            <strong>{person.playerName}</strong>
+            <span>{person.workstationsUsed?.length ? person.workstationsUsed.join(' / ') : 'No actions recorded'}</span>
+            <small>{person.summary}</small>
+          </div>
+        ))}
+      </div>
+
+      {Array.isArray(aar.injectReviews) && aar.injectReviews.length > 0 && (
+        <>
+          <div className="ws-subhead">03 / INJECT RESPONSE REVIEW</div>
+          <div className="ws-aar-people">
+            {aar.injectReviews.map((review: any) => (
+              <div key={review.id} className={`ws-aar-inject ${review.outcome === 'answered' ? 'answered' : ''}`}>
+                <strong>[{review.time}] {review.kind === 'controller' ? 'Controller' : 'Scenario'} inject — {review.title}</strong>
+                <small>{review.evaluationPrompt}</small>
+                <small>{review.outcome === 'answered' ? 'Response recorded: ' : 'No response recorded: '}{review.detail}</small>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="ws-map-grid">
+        <div className="ws-operation-step">
+          <div className="ws-subhead" style={{ border: 'none', padding: 0, margin: 0 }}>04 / CRITICAL DECISION REVIEW</div>
+          {aar.criticalDecisions.map((decision: any, idx: number) => (
+            <div key={idx} className={`ws-aar-decision ${decision.outcome === 'satisfactory' ? 'good' : 'warn'}`}>
+              <span>{decision.time}</span>
+              <div><strong>{decision.title}</strong><small>{decision.detail}</small></div>
+            </div>
+          ))}
+        </div>
+        <div className="ws-operation-step">
+          <div className="ws-subhead" style={{ border: 'none', padding: 0, margin: 0 }}>05 / IMPROVEMENT PLAN (CORRECTIVE ACTIONS)</div>
+          {aar.correctiveActions.map((item: any, idx: number) => (
+            <div key={idx} className="ws-aar-action">
+              <strong>{item.area.replace('_', ' ').toUpperCase()}</strong>
+              <small>{item.finding}</small>
+              <small className="ws-aar-fix">Action: {item.action}</small>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="ws-map-grid">
+        <div className="ws-operation-step">
+          <div className="ws-subhead" style={{ border: 'none', padding: 0, margin: 0 }}>06 / SAFETY VIOLATIONS & ERRORS</div>
+          {aar.safetyViolations.length === 0 && aar.errors.length === 0 && (
+            <small style={{ color: '#34d399' }}>No safety violations or rejected actions were recorded.</small>
+          )}
+          {aar.safetyViolations.map((text: string, idx: number) => (
+            <div key={`s-${idx}`} className="ws-aar-finding bad">{text}</div>
+          ))}
+          {aar.errors.map((text: string, idx: number) => (
+            <div key={`e-${idx}`} className="ws-aar-finding">{text}</div>
+          ))}
+        </div>
+        <div className="ws-operation-step">
+          <div className="ws-subhead" style={{ border: 'none', padding: 0, margin: 0 }}>07 / MISSED OPPORTUNITIES</div>
+          {aar.missedOpportunities.length === 0 ? (
+            <small style={{ color: '#34d399' }}>All tracked milestones were completed.</small>
+          ) : (
+            aar.missedOpportunities.map((text: string, idx: number) => (
+              <div key={`m-${idx}`} className="ws-aar-finding warn">{text}</div>
+            ))
+          )}
+        </div>
+      </div>
+
+      <div className="ws-subhead">08 / CHRONOLOGICAL INCIDENT TIMELINE</div>
+      <div className="ws-terminal ws-aar-timeline">
+        {aar.timeline.map((entry: any, idx: number) => (
+          <div key={idx} className={`ws-aar-timeline-row level-${entry.severity}`}>
+            <span>{entry.time}</span>
+            <span>{entry.text}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export default function MissionScreen({
@@ -64,10 +208,11 @@ export default function MissionScreen({
   actionPending,
   actionError,
   onSimCommand,
+  onControllerInject,
   onLeave,
 }: MissionScreenProps) {
-  const [soloActiveRole, setSoloActiveRole] = useState<RoleId>(roleId ?? 'engineer');
-  const activeRole: RoleId = mode === 'solo' ? soloActiveRole : (roleId ?? 'engineer');
+  const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
+  const activeRole: LobbyRoleId = mode === 'solo' ? soloActiveRole : (roleId ?? 'engineer');
 
   const crisis = mission?.crisis;
   const simulation = mission?.simulation;
@@ -128,7 +273,7 @@ export default function MissionScreen({
         <section className="mission-heading">
           <div className="mission-heading-copy">
             <div className="eyebrow">Active crisis / {mission?.scenarioId?.replace(/_/g, ' ').toUpperCase() || 'DISTRICT RESPONSE'}</div>
-            <h1>{ROLE_LABELS[activeRole]} Workstation</h1>
+            <h1>{ROLE_LABELS[activeRole]} {activeRole === 'controller' ? 'Console' : 'Workstation'}</h1>
             <p className="mission-briefing">{mission?.briefing}</p>
           </div>
 
@@ -159,7 +304,7 @@ export default function MissionScreen({
 
         {mode === 'solo' && (
           <div className="ws-role-switcher" role="tablist" aria-label="Solo specialist console switcher">
-            {(['hacker', 'engineer', 'technician', 'strategist'] as RoleId[]).map((r) => (
+            {(['hacker', 'engineer', 'technician', 'strategist', 'controller'] as LobbyRoleId[]).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -180,6 +325,10 @@ export default function MissionScreen({
             <AlertTriangle size={15} />
             <span>{actionError}</span>
           </div>
+        )}
+
+        {mission?.phase === 'complete' && mission?.aar && (
+          <AfterActionReportView aar={mission.aar} />
         )}
 
         <div className="mission-workspace">
@@ -214,6 +363,15 @@ export default function MissionScreen({
                 simulation={simulation}
                 disabled={disabled}
                 onSimCommand={onSimCommand}
+              />
+            )}
+            {activeRole === 'controller' && (
+              <ControllerWorkstation
+                mission={mission}
+                simulation={simulation}
+                disabled={disabled}
+                actionPending={actionPending}
+                onControllerInject={onControllerInject}
               />
             )}
           </div>

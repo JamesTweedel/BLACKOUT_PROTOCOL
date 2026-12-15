@@ -88,6 +88,16 @@ async function startLocalServer() {
       return;
     }
 
+    if (reqUrl === '/api/operation/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (opsModule && typeof opsModule.getOperationStatus === 'function') {
+        res.end(JSON.stringify(opsModule.getOperationStatus()));
+      } else {
+        res.end(JSON.stringify({ activeRooms: 0, activeSimulationTimers: 0 }));
+      }
+      return;
+    }
+
     // Serve static files from distDir
     const safeRelPath = reqUrl === '/' ? 'index.html' : reqUrl.replace(/^\/+/, '');
     let filePath = path.join(distDir, safeRelPath);
@@ -131,6 +141,8 @@ async function startLocalServer() {
 
 async function createWindow() {
   const url = await startLocalServer();
+  const { baseDir } = resolveAppPaths();
+  const windowIcon = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -138,6 +150,7 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'BLACKOUT PROTOCOL',
+    icon: path.join(baseDir, 'build', windowIcon),
     backgroundColor: '#070b0e',
     autoHideMenuBar: true,
     webPreferences: {
@@ -146,19 +159,37 @@ async function createWindow() {
     },
   });
 
-  // Surface any renderer crash or JS error directly on screen instead of a silent blank window
-  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-    if (level >= 3) {
+  // Surface any renderer crash or JS error directly on screen instead of a silent blank window.
+  // Electron 32+ passes a details object as the second argument; older builds pass positional args.
+  mainWindow.webContents.on('console-message', (_event, ...args) => {
+    let level = 0;
+    let message = '';
+    let line = 0;
+    let sourceId = '';
+    if (args.length === 1 && args[0] && typeof args[0] === 'object') {
+      const details = args[0];
+      level = details.level === 'error' ? 3 : details.level === 'warning' ? 2 : 0;
+      message = String(details.message ?? '');
+      line = Number(details.lineNumber ?? 0);
+      sourceId = String(details.sourceId ?? '');
+    } else {
+      [level, message, line, sourceId] = args;
+    }
+    if (Number(level) >= 3) {
       mainWindow.webContents.executeJavaScript(`
         if (!document.getElementById('bp-err-banner')) {
           const d = document.createElement('div');
           d.id = 'bp-err-banner';
           d.style.cssText = 'position:fixed;inset:20px;z-index:99999;background:#1a0b0e;color:#ff8a93;border:1px solid #f87171;padding:20px;font-family:monospace;white-space:pre-wrap;overflow:auto;';
           d.textContent = ${JSON.stringify(`Renderer Error: ${message}\nSource: ${sourceId}:${line}`)};
-          document.body.appendChild(d);
+          (document.body || document.documentElement).appendChild(d);
         }
       `).catch(() => {});
     }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.error(`[desktop] Failed to load ${validatedURL}: ${errorDescription} (${errorCode})`);
   });
 
   await mainWindow.loadURL(url);
@@ -172,6 +203,7 @@ app.whenReady().then(createWindow).catch((err) => {
 app.on('window-all-closed', () => {
   if (serverInstance) {
     serverInstance.close();
+    serverInstance = null;
   }
   if (process.platform !== 'darwin') {
     app.quit();

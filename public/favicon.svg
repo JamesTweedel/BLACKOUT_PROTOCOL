@@ -1,3 +1,44 @@
-<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="180" height="180" rx="36" fill="#FF3C00"/>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#121b22"/>
+      <stop offset="0.55" stop-color="#080d11"/>
+      <stop offset="1" stop-color="#030608"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="512" r="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF3C00" stop-opacity="0.30"/>
+      <stop offset="0.55" stop-color="#FF3C00" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FF3C00" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="300" y1="300" x2="740" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A3D"/>
+      <stop offset="0.5" stop-color="#FF3C00"/>
+      <stop offset="1" stop-color="#C22700"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="560" y1="160" x2="470" y2="860" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE0B8"/>
+      <stop offset="0.28" stop-color="#FFA24B"/>
+      <stop offset="0.62" stop-color="#FF4A0A"/>
+      <stop offset="1" stop-color="#D62B00"/>
+    </linearGradient>
+    <filter id="boltGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="ringGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#bg)"/>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#glow)"/>
+  <rect x="48" y="48" width="928" height="928" rx="204" fill="none" stroke="#FF3C00" stroke-opacity="0.85" stroke-width="14"/>
+  <rect x="74" y="74" width="876" height="876" rx="180" fill="none" stroke="#FF8A3D" stroke-opacity="0.16" stroke-width="4"/>
+
+  <!-- Power ring with a top gap -->
+  <path d="M644 352 A236 236 0 1 1 380 352" stroke="#FF3C00" stroke-opacity="0.45" stroke-width="86" stroke-linecap="round" filter="url(#ringGlow)"/>
+  <path d="M644 352 A236 236 0 1 1 380 352" stroke="url(#ring)" stroke-width="78" stroke-linecap="round"/>
+
+  <!-- Lightning bolt -->
+  <path d="M592 160 L350 548 L486 548 L432 860 L674 458 L538 458 Z" fill="#FF3C00" fill-opacity="0.55" filter="url(#boltGlow)"/>
+  <path d="M592 160 L350 548 L486 548 L432 860 L674 458 L538 458 Z" fill="url(#bolt)" stroke="#FFE9D2" stroke-opacity="0.35" stroke-width="6" stroke-linejoin="round"/>
 </svg>

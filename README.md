@@ -1,41 +1,166 @@
-*# BLACKOUT PROTOCOL #*
+# BLACKOUT PROTOCOL
 
-A professional, browser-based multiplayer cooperative survival strategy game.
+A multiplayer emergency operations training simulator. Specialists work a
+shared, server-authoritative incident together: Power Systems Engineer,
+Cybersecurity Analyst, Water Quality Technician, Incident Commander, and an
+optional Exercise Controller.
 
-## CORE CONCEPT
+> Status: training-development prototype. The procedures and models have not
+> been validated by qualified professionals and are not an operational
+> decision-support system or a substitute for certified training.
 
-Players are members of an emergency response team attempting to restore electricity to a futuristic city following a catastrophic infrastructure failure.
+## Not built yet
 
-The game supports:
-- Online multiplayer for 2–4 players.
-- Private game rooms with automatically generated room codes.
-- Solo gameplay.
-- Four unique player roles.
-- Real-time multiplayer synchronization.
+- Photorealistic art, audio, maps, weather effects, and animations.
+- Historical playback.
+- Validated HSEEP evaluation criteria. The after-action report uses simple
+  rules built from recorded actions; it is not a validated HSEEP method.
+- Windows Electron packaging has not been tested. The Linux unpacked app and
+  AppImage were packaged, launched, and checked; see the desktop build section
+  below.
 
-## TECHNOLOGY
+## Architecture
 
-Use:
-- React
-- TypeScript
-- Vite
-- Node.js
-- Express
-- Socket.IO for real-time multiplayer communication.
-- CSS for custom styling and animations.
+There is one authoritative simulation:
 
-Use a server-authoritative game state. Players must never independently control or overwrite the shared game state.
+- `simulation-engine.ts` — simulation state, specialist operations, interlocks,
+  the 1 Hz tick loop, scenario starting conditions, and timed injects.
+- `operations.ts` — Socket.IO rooms, role authority, the server-driven mission
+  loop, the action/inject audit log, and after-action report generation.
 
-## FOUR PLAYER ROLES
+Both backends load that same code:
 
-HACKER:
-Can inspect network infrastructure and identify compromised systems.
+- The Electron desktop shell bundles the root `operations.ts` (see
+  `.github/workflows/release.yml`).
+- `api-server/src/index.ts` mounts the API and Socket.IO server and imports
+  `api-server/src/lib/operations.ts`, which only re-exports the root
+  `operations.ts`. The older grid-based mission implementation was removed.
 
-ENGINEER:
-Can inspect the electrical grid and reroute power.
+The client (`src/`) fetches `/api/operation/config` and `/api/healthz`, then
+connects to Socket.IO at `/socket.io` on the same origin.
 
-STRATEGIST:
-Can inspect city priorities, emergency objectives, and available resources.
+## Run locally
 
-TECHNICIAN:
-Can inspect damaged substations and perform repairs.
+```bash
+npm install
+npm --prefix api-server install
+npm run build:server
+PORT=3001 node api-server/dist/index.mjs   # API + Socket.IO on :3001
+npm run dev                                 # Vite on :3000, proxies /api and /socket.io to :3001
+```
+
+For the desktop build path, `desktop/main.cjs` serves the frontend bundle and
+loads the compiled root operations module.
+
+## Desktop app (Electron)
+
+```bash
+npm install
+npm run start:desktop        # build desktop bundles and run with Electron
+npm run package:desktop      # build an unpacked app in release/linux-unpacked
+npm run dist:desktop         # build the configured installer (AppImage on Linux)
+```
+
+`desktop/main.cjs` starts a local HTTP and Socket.IO server on a random port,
+serves the bundled UI, loads `artifacts/api-server/dist/lib/operations.cjs`, and
+opens a window at `http://127.0.0.1:<port>`. The packaged `app.asar` includes
+`desktop/main.cjs`, the UI bundle, the operations bundle, the app icon, and
+production modules such as `socket.io`. Browser-only packages are development
+dependencies because Vite bundles them into the UI.
+
+The app icon lives in `build/` (`icon.svg`, `icon.png` for Linux, and
+`icon.ico` for Windows). The Linux desktop entry is
+`blackout-protocol.desktop` with the name `Blackout Protocol` and window class
+`blackout-protocol`.
+
+The `.github/workflows/release.yml` workflow is set to build a Windows NSIS
+installer. The Linux unpacked app and AppImage were packaged and launched
+successfully in a Linux test environment. Windows packaging was not run there.
+
+## Scenarios and injects
+
+- `gulf_coast_cascade` — Gulf Coast Cascade Failure (flagship exercise).
+- `substation_intrusion` — cyber-physical intrusion with degraded generation.
+- `chemical_spill_blackout` — hazmat release with a substation lockout.
+
+The unit lead selects the scenario in the lobby. `start_operation` also
+accepts an optional `durationSec` (1–7200 seconds) for short drills; the
+default response window is 1200 seconds (20 minutes).
+
+Each scenario loads three timed injects (for example, the NOAA surge update,
+secondary road flooding, and a clearwell saltwater plume in Gulf Coast). Each
+inject has a message, severity, evaluation area, evaluation prompt, and
+optional state effects. Due injects fire automatically on the exercise clock,
+add radio traffic and an incident-log entry, and apply their state effect once.
+
+## Exercise Controller mode
+
+Select **Exercise Controller** in the lobby. In a multiplayer room the
+controller takes one seat, so a two-player room is one controller and one
+responder. The controller opens an Exercise Control console:
+
+- View the inject schedule and deliver any pending scenario inject early
+  (`DELIVER NOW`).
+- Add controller injects with a title, message, severity, evaluation area,
+  delay in seconds, optional state effect preset, and evaluation prompt.
+- Follow the evaluation inject log and recorded action count.
+- Review the after-action report when the exercise ends.
+
+Controllers cannot operate specialist workstations, even unassigned ones or
+workstations in a solo room. Responders cannot deliver injects. Both limits
+are enforced on the server. Controller workstation attempts never change
+workstation state, never enter the evaluation action log, and never appear in
+trainee reports, errors, or safety violations in the after-action report.
+
+When an exercise finalizes, either by meeting all objectives or by response
+window expiry, the server stops the room tick timer. `GET /api/operation/status`
+returns `{ activeRooms, activeSimulationTimers }` for health checks and smoke
+tests.
+
+## Exercise evaluation
+
+Every operation is scored and audited by the server:
+
+- Each workstation command is recorded with time, responder, role, target, and
+  result (accepted, rejected, or blocked by an interlock).
+- Delivered injects are recorded in `mission.evaluation.injectLog`.
+- Milestones track when telemetry was authenticated, critical load was
+  energized, water was released, comms were restored, and evacuees were
+  reconciled.
+- When all objectives are met, or when the response window expires, the server
+  generates an After-Action Report (`mission.aar`): seven evaluation areas
+  (decision-making, communications, procedures, leadership, technical skills,
+  safety, teamwork), individual responder reports, inject response reviews,
+  a chronological timeline, critical decision review, errors, blocked safety
+  events, missed opportunities, and corrective actions.
+- Clients show the report in the mission screen. It is an AAR-style review
+  built from recorded actions, not a certified HSEEP AAR.
+
+## Smoke tests
+
+With the API server running on port 3001:
+
+```bash
+npm run smoke
+```
+
+This runs three scripts in order (about four minutes total):
+
+- `scripts/smoke-multiplayer.mjs` — two responders complete Gulf Coast and
+  receive the same clock, revision, completion, and AAR.
+- `scripts/smoke-scenarios.mjs` — Substation Intrusion and Chemical Spill
+  Blackout start conditions and completion; fired injects in the evaluation
+  log and AAR; a 2-second expired-window drill produces an `incomplete` AAR.
+- `scripts/smoke-controller.mjs` — controller role and authority separation
+  (including unassigned and solo workstations), no evaluation pollution from
+  controller attempts, early scenario inject delivery, delayed controller
+  inject with state effect, injects in radio/events/evaluation log/AAR
+  timeline, a full controller + responder exercise, and timer stop after
+  finalization.
+
+Electron packaging has separate checks: see `PATCH-NOTES-PHASE-6.md` for the
+build commands and launch results, and `PATCH-NOTES-PHASE-7.md` for the app
+icon, desktop entry, and dependency size measurements.
+
+Each script exits non-zero on a failed assertion. Run them one at a time with
+`node scripts/<name>.mjs` if needed.

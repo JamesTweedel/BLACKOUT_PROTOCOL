@@ -8,7 +8,13 @@ import {
   Signal, Users, X, Zap,
 } from 'lucide-react';
 import MissionScreen from './MissionScreen';
-import type { MissionSnapshot, ScenarioId } from './mission-types';
+import type {
+  OperationConfig,
+  OperationRole,
+  RoomState,
+  ScenarioDefinition,
+  ScenarioId,
+} from './mission-types';
 
 class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { hasError: boolean; message: string }> {
   state = { hasError: false, message: '' };
@@ -57,18 +63,7 @@ function TooltipProvider({ children }: { children: ReactNode }) {
 function Toaster() {
   return null;
 }
-import type { MissionSnapshot } from './mission-types';
 
-type Player = { id: string; name: string; roleId: string | null; connected: boolean; isHost: boolean };
-type RoomState = {
-  roomCode: string;
-  capacity: number;
-  mode: 'multiplayer' | 'solo';
-  phase: 'lobby' | 'active';
-  hostPlayerId: string;
-  players: Player[];
-  mission: MissionSnapshot | null;
-};
 type SetupAck = { ok: true; room: RoomState; playerId: string; reconnectToken: string } | { ok: false; error: string };
 type RoomAck = { ok: true; room: RoomState } | { ok: false; error: string };
 type StoredSession = { roomCode: string; playerId: string; reconnectToken: string; playerName: string };
@@ -87,7 +82,7 @@ type GameContextValue = {
   error: string;
   setError: (message: string) => void;
   setupRoom: (event: 'create_room' | 'join_room' | 'join_solo', payload: Record<string, unknown>) => Promise<RoomState>;
-  emitRoomAction: (event: 'select_role' | 'start_operation' | 'sim_command' | 'leave_room', payload: Record<string, unknown>) => Promise<RoomState | null>;
+  emitRoomAction: (event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', payload: Record<string, unknown>) => Promise<RoomState | null>;
   clearSession: () => void;
 };
 const queryClient = new QueryClient();
@@ -100,17 +95,7 @@ function useGetOperationConfig() {
     queryFn: async () => {
       const res = await fetch('/api/operation/config');
       if (!res.ok) throw new Error('Failed to load operation config');
-      return res.json() as Promise<{
-        minimumPlayers: number;
-        maximumPlayers: number;
-        roomCodeLength: number;
-        roles: Array<{
-          id: 'hacker' | 'engineer' | 'strategist' | 'technician';
-          name: string;
-          specialty: string;
-          capability: string;
-        }>;
-      }>;
+      return res.json() as Promise<OperationConfig>;
     },
   });
 }
@@ -261,7 +246,7 @@ function GameProvider({ children }: { children: ReactNode }) {
     });
   }, [socket, setLocation]);
 
-  const emitRoomAction = useCallback((event: 'select_role' | 'start_operation' | 'sim_command' | 'leave_room', payload: Record<string, unknown>) => {
+  const emitRoomAction = useCallback((event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', payload: Record<string, unknown>) => {
     return new Promise<RoomState | null>((resolve, reject) => {
       if (!socket || !connectedRef.current) {
         reject(new Error('Connection lost. Your selection will be available when reconnected.'));
@@ -315,7 +300,7 @@ function TopBar() {
     <Wordmark />
     <div className="topbar-right">
       <span><i className={`health-dot ${game.healthError ? 'off' : ''}`} />{game.healthLoading ? 'CHECKING UPLINK' : game.healthError ? 'UPLINK DEGRADED' : `UPLINK ${game.health?.status?.toUpperCase() ?? 'ONLINE'}`}</span>
-      {game.healthError && <button className="text-button" data-testid="button-retry-health" onClick={() => void queryClient.invalidateQueries({ queryKey: getHealthCheckQueryKey() })}>Retry</button>}
+      {game.healthError && <button className="text-button" data-testid="button-retry-health" onClick={() => void queryClient.invalidateQueries({ queryKey: ['healthz'] })}>Retry</button>}
       <span className="build-label">FIELD SYSTEM / 01.08</span>
     </div>
   </header>;
@@ -377,7 +362,7 @@ function MainMenu() {
       </section>
 
       {game.configLoading && <div className="status-banner" data-testid="status-config-loading"><div className="skeleton" />Loading operation parameters</div>}
-      {game.configError && <div className="status-banner error" data-testid="status-config-error"><ShieldAlert size={15} />Operation parameters unavailable.<button className="text-button" data-testid="button-retry-config" onClick={() => void queryClient.invalidateQueries({ queryKey: getGetOperationConfigQueryKey() })}>Retry</button></div>}
+      {game.configError && <div className="status-banner error" data-testid="status-config-error"><ShieldAlert size={15} />Operation parameters unavailable.<button className="text-button" data-testid="button-retry-config" onClick={() => void queryClient.invalidateQueries({ queryKey: ['operationConfig'] })}>Retry</button></div>}
       <section className="action-area" aria-label="Operation setup">
         <div className="action-card">
           <Radio className="card-icon" size={19} />
@@ -478,8 +463,11 @@ function LobbyPage() {
   const [, setLocation] = useLocation();
   const [actionError, setActionError] = useState('');
   const [busyAction, setBusyAction] = useState('');
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('gulf_coast_cascade');
   const copyTimer = useRef<number | undefined>(undefined);
   const room = game.room;
+  const scenarios = game.config?.scenarios ?? [];
+  const activeScenario = scenarios.find((s) => s.id === scenarioId);
   const self = room?.players.find((player) => player.id === game.playerId);
   const isHost = self?.isHost || room?.hostPlayerId === game.playerId;
   const connectedPlayers = room?.players.filter((player) => player.connected).length ?? 0;
@@ -492,7 +480,7 @@ function LobbyPage() {
 
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
-  const runAction = async (event: 'select_role' | 'start_operation' | 'sim_command' | 'leave_room', extra: Record<string, unknown> = {}) => {
+  const runAction = async (event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', extra: Record<string, unknown> = {}) => {
     if (!room) return;
     setActionError('');
     setBusyAction(event);
@@ -529,11 +517,12 @@ function LobbyPage() {
       mode={room.mode}
       players={room.players}
       connected={game.connected && self.connected}
-      actionPending={busyAction === 'sim_command'}
+      actionPending={busyAction === 'sim_command' || busyAction === 'controller_inject'}
       actionError={actionError}
       onSimCommand={(workstation, targetId, operation, params) =>
         void runAction('sim_command', { workstation, targetId, operation, params })
       }
+      onControllerInject={(payload) => void runAction('controller_inject', payload)}
       onLeave={() => {
         if (game.connected && self.connected) void runAction('leave_room');
         else {
@@ -598,8 +587,31 @@ function LobbyPage() {
               </div>
               <div className="lobby-actions">
                 <button className="danger-button" data-testid="button-leave-room" onClick={() => void runAction('leave_room')} disabled={!!busyAction}><ArrowLeft size={14} />Leave channel</button>
-                {isHost && <button className="primary-button" data-testid="button-start-operation" onClick={() => void runAction('start_operation')} disabled={!canStart || !!busyAction || !game.connected}><ShieldCheck size={15} />{busyAction === 'start_operation' ? 'Requesting start…' : 'Begin operation'}<ChevronRight size={15} /></button>}
+                {isHost &&                 <button className="primary-button" data-testid="button-start-operation" onClick={() => void runAction('start_operation', { scenarioId })} disabled={!canStart || !!busyAction || !game.connected}><ShieldCheck size={15} />{busyAction === 'start_operation' ? 'Requesting start…' : 'Begin operation'}<ChevronRight size={15} /></button>}
               </div>
+            </div>
+          </section>
+          <section className="panel" style={{ gridColumn: '1 / -1' }}>
+            <div className="panel-head"><div className="panel-title"><ShieldAlert size={15} />Exercise scenario</div><span className="capacity">{isHost ? 'UNIT LEAD SELECTS' : 'UNIT LEAD CONTROLS'}</span></div>
+            <div className="panel-body">
+              <div className="role-list">
+                {scenarios.map((scenario: ScenarioDefinition) => {
+                  const selected = scenario.id === scenarioId;
+                  return <button
+                    key={scenario.id}
+                    type="button"
+                    className={`role-option ${selected ? 'selected' : ''}`}
+                    data-testid={`button-select-scenario-${scenario.id}`}
+                    disabled={!isHost || !!busyAction}
+                    onClick={() => setScenarioId(scenario.id)}
+                  >
+                    <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
+                    <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
+                    <div className="role-capability">{scenario.summary}</div>
+                  </button>;
+                })}
+              </div>
+              {activeScenario && <div className="room-meta">Selected: {activeScenario.name} · {activeScenario.level}</div>}
             </div>
           </section>
         </div>
