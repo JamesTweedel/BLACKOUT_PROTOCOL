@@ -39,8 +39,8 @@ jobs:
             -NotAfter (Get-Date).AddDays(2)
           $cerPath = Join-Path $env:RUNNER_TEMP 'selftest.cer'
           Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
-          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
-          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
           $password = [Guid]::NewGuid().ToString('N')
           $securePassword = ConvertTo-SecureString -String $password -AsPlainText -Force
           $pfxPath = Join-Path $env:RUNNER_TEMP 'selftest.pfx'
