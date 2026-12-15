@@ -52,9 +52,13 @@ jobs:
 
           See `PATCH-NOTES-PHASE-8.md` and `PATCH-NOTES-PHASE-9.md` for details.
           EOF
-          gh pr create \
+          if ! gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base main \
             --head "$BRANCH" \
             --title "Add desktop packaging, Windows CI verification, and optional code signing" \
-            --body-file /tmp/pr-body.md
+            --body-file /tmp/pr-body.md 2>/tmp/pr-error.txt; then
+            message="$(tr '\n' ' ' < /tmp/pr-error.txt | sed 's/%/%25/g')"
+            echo "::error title=Open PR failed::$message"
+            exit 1
+          fi
