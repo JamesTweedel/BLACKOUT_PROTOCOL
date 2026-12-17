@@ -56,29 +56,37 @@ function tone(
   oscillator.stop(now + durationSec + 0.02);
 }
 
+export function primeFieldAudio(): void {
+  try {
+    getAudioContext();
+  } catch {
+    // Audio is optional feedback. Keep controls usable when audio fails.
+  }
+}
+
 export function playFieldSound(kind: FieldSoundKind, enabled: boolean): void {
   if (!enabled) return;
   try {
     const context = getAudioContext();
     if (!context) return;
     if (kind === 'lever') {
-      tone(context, 'triangle', 110, 52, 0.12, 0.09);
-      tone(context, 'square', 70, 42, 0.06, 0.035);
+      tone(context, 'triangle', 120, 56, 0.14, 0.22);
+      tone(context, 'square', 220, 96, 0.06, 0.09);
     } else if (kind === 'valve') {
-      tone(context, 'sawtooth', 190, 120, 0.16, 0.04);
-      tone(context, 'triangle', 260, 150, 0.14, 0.05, 0.05);
+      tone(context, 'sawtooth', 190, 120, 0.18, 0.2);
+      tone(context, 'triangle', 260, 150, 0.16, 0.18, 0.05);
     } else if (kind === 'press') {
-      tone(context, 'square', 520, 260, 0.045, 0.035);
+      tone(context, 'square', 520, 260, 0.05, 0.13);
     } else if (kind === 'ptt') {
-      tone(context, 'sine', 880, 880, 0.07, 0.05);
-      tone(context, 'sine', 660, 660, 0.08, 0.05, 0.08);
+      tone(context, 'sine', 880, 880, 0.07, 0.2);
+      tone(context, 'sine', 660, 660, 0.08, 0.2, 0.08);
     } else if (kind === 'relay') {
-      tone(context, 'square', 1400, 900, 0.025, 0.03);
-      tone(context, 'square', 900, 600, 0.03, 0.025, 0.06);
+      tone(context, 'square', 1400, 900, 0.028, 0.11);
+      tone(context, 'square', 900, 600, 0.032, 0.1, 0.06);
     } else if (kind === 'ok') {
-      tone(context, 'sine', 620, 880, 0.1, 0.045);
+      tone(context, 'sine', 620, 880, 0.11, 0.18);
     } else {
-      tone(context, 'square', 190, 130, 0.16, 0.04);
+      tone(context, 'square', 190, 130, 0.17, 0.18);
     }
   } catch {
     // Audio is optional feedback. Keep controls usable when audio fails.

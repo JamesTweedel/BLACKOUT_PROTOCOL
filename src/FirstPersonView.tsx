@@ -48,7 +48,7 @@ import {
   type ReadoutItem,
   type RoleId,
 } from './workstation-shared';
-import { playFieldSound, type FieldSoundKind } from './field-audio';
+import { playFieldSound, primeFieldAudio, type FieldSoundKind } from './field-audio';
 import './first-person.css';
 
 type FieldViewProps = {
@@ -309,7 +309,16 @@ function FpvFrame({
 }) {
   const { soundEnabled, onToggleSound, commandFeedback, onDismissFeedback } = useContext(FieldUiContext);
   return (
-    <section className={`ws-card fpv-card fpv-role-${role} ws-${role}`} data-testid={`field-view-${role}`}>
+    <section
+      className={`ws-card fpv-card fpv-role-${role} ws-${role}`}
+      data-testid={`field-view-${role}`}
+      onPointerDownCapture={() => {
+        if (soundEnabled) primeFieldAudio();
+      }}
+      onKeyDownCapture={() => {
+        if (soundEnabled) primeFieldAudio();
+      }}
+    >
       <header className="ws-panel-head fpv-head">
         <div className="ws-panel-title-wrap">
           <span className="ws-panel-icon">{icon}</span>
@@ -326,7 +335,14 @@ function FpvFrame({
             data-testid="fpv-sound-toggle"
             aria-pressed={soundEnabled}
             aria-label={soundEnabled ? 'Mute field view sound' : 'Enable field view sound'}
-            onClick={onToggleSound}
+            onClick={() => {
+              const nextEnabled = !soundEnabled;
+              if (nextEnabled) {
+                primeFieldAudio();
+                playFieldSound('press', true);
+              }
+              onToggleSound();
+            }}
           >
             {soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
             <span>{soundEnabled ? 'SOUND ON' : 'SOUND OFF'}</span>
