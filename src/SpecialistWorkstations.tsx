@@ -711,7 +711,8 @@ export function TechnicianWorkstation({
       <div className="ws-subhead">INTERACTIVE PLANT P&ID (CLICK VALVES TO ACTUATE · TUNE PUMP VFD)</div>
       <div className="ws-mimic-wrap">
         <svg className="ws-mimic-svg" viewBox="0 0 760 215" role="img" aria-label="Water Treatment Plant P&ID">
-          <text x="16" y="42" className="svg-lbl fault">RAW RIVER INTAKE (CONTAMINATED)</text>
+          <text x="16" y="36" className="svg-lbl fault">RAW INTAKE</text>
+          <text x="16" y="48" className="svg-lbl fault">(CONTAMINATED)</text>
           <line x1="20" y1="56" x2="115" y2="56" className="wire fault" />
           <g className="svg-clickable" onClick={() => !disabled && cmd('XV-101', 'SET_VALVE', { open: !xv101.open })}>
             <rect x="115" y="40" width="76" height="32" rx="4" className={`brk-box ${xv101.open ? 'closed fault' : 'open'}`} />
@@ -719,7 +720,8 @@ export function TechnicianWorkstation({
           </g>
           <line x1="191" y1="56" x2="275" y2="56" className={`wire ${xv101.open ? 'fault' : 'dead'}`} />
 
-          <text x="16" y="132" className="svg-lbl">CLEAN RESERVOIR BYPASS</text>
+          <text x="16" y="124" className="svg-lbl">CLEAN RESERVOIR</text>
+          <text x="16" y="136" className="svg-lbl">BYPASS</text>
           <line x1="20" y1="146" x2="115" y2="146" className="wire live" />
           <g className="svg-clickable" onClick={() => !disabled && cmd('XV-202', 'SET_VALVE', { open: !xv202.open })}>
             <rect x="115" y="130" width="76" height="32" rx="4" className={`brk-box ${xv202.open ? 'closed live' : 'open'}`} />
