@@ -1500,6 +1500,7 @@ export function syncCrisisFromSimulation(crisis: any, sim: SimulationState): voi
     crisis.commsStatus = 'compromised';
   }
 
+  crisis.manifestVerified = sim.command.manifestVerified;
   if (evacComplete) {
     crisis.evacuationStatus = 'complete';
   } else if (
