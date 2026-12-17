@@ -129,7 +129,7 @@ not in the repository files. See `PATCH-NOTES-PHASE-9.md`.
 
 - `gulf_coast_cascade` — Gulf Coast Cascade Failure (flagship exercise).
 - `substation_intrusion` — cyber-physical intrusion with degraded generation.
-- `chemical_spill_blackout` — hazmat release with a substation lockout.
+- `chemical_spill_blackout` — acetic acid rail spill with a faulted utility feeder.
 
 The unit lead selects the scenario in the lobby. `start_operation` also
 accepts an optional `durationSec` (1–7200 seconds) for short drills; the

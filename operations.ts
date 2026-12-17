@@ -287,7 +287,7 @@ const SCENARIOS: ScenarioDefinition[] = [
     name: "Substation Intrusion",
     level: "Cyber-physical",
     summary:
-      "A coordinated intrusion spoofs substation telemetry, trips feeder EF-1, and destabilizes turbine control while water and dispatch communications stay degraded.",
+      "A coordinated intrusion spoofs substation telemetry, trips feeder EF-1, and corrupts turbine governor and AVR set-points while water and dispatch communications stay degraded.",
     durationMinutes: 20,
   },
   {
@@ -295,7 +295,7 @@ const SCENARIOS: ScenarioDefinition[] = [
     name: "Chemical Spill Blackout",
     level: "Hazmat",
     summary:
-      "A rail derailment releases an industrial solvent toward the water intake during a substation lockout. Isolate the plant, switch to reservoir bypass, and evacuate.",
+      "A rail derailment ruptures a tank car of acetic acid toward the river intake while feeder EF-1 faults. Isolate the plant, switch to reservoir bypass, and evacuate.",
     durationMinutes: 20,
   },
 ];
@@ -429,9 +429,9 @@ function createMission(scenarioId: ScenarioId = "gulf_coast_cascade", durationSe
     gulf_coast_cascade:
       "Category 4 storm surge has overwhelmed coastal defenses. Utility power is unstable, raw water intake is suspected of saltwater intrusion, flood telemetry shows conflicting sensor readings, and low-lying neighborhoods require coordinated evacuation.",
     substation_intrusion:
-      "A coordinated cyber-physical intrusion has spoofed substation telemetry, induced a rogue breaker trip on EF-1, and destabilized turbine voltage control while regional water and emergency comms remain degraded.",
+      "A coordinated cyber-physical intrusion has spoofed substation telemetry, induced a rogue breaker trip on EF-1, and corrupted turbine governor and AVR set-points while regional water and emergency comms remain degraded.",
     chemical_spill_blackout:
-      "A rail derailment upstream has triggered a substation lockout and released an industrial solvent plume toward the municipal water intake. Isolate the plant, switch to reservoir bypass, and evacuate vulnerable sectors.",
+      "A rail derailment upstream has ruptured a tank car of acetic acid (UN 2789) and feeder EF-1 has faulted. The acid plume is moving toward the municipal water intake. Isolate the plant, switch to reservoir bypass, and evacuate vulnerable sectors. Substation telemetry integrity is unverified.",
   };
 
   const crisis: CrisisState = {
@@ -535,7 +535,9 @@ const PROCEDURE_PATTERNS = [
   "CRITICAL LOAD MISSING",
   "SHELTER RESOURCE HOLD",
   "COMMS BLOCK",
-  "ICS-209",
+  "SHELTER CENSUS",
+  "CAPACITY SHORTFALL",
+  "ROUTE ERROR",
   "HYDRAULIC LINEUP ERROR",
   "NO POWER ON 52-WTP",
   "MUST BE",
@@ -693,7 +695,7 @@ function buildAfterActionReport(
   const procedureErrors = rejected.filter((a) => !a.safety && a.area === "procedures");
   const accessErrors = rejected.filter((a) => a.area === "teamwork");
   const coordinationErrors = rejected.filter((a) =>
-    /TELEMETRY UNVERIFIED|COMMS BLOCK|ICS-209|SHELTER RESOURCE HOLD/i.test(a.message ?? ""),
+    /TELEMETRY UNVERIFIED|COMMS BLOCK|SHELTER CENSUS|MANIFEST MISMATCH|SHELTER RESOURCE HOLD/i.test(a.message ?? ""),
   );
 
   const injectReviews: InjectReview[] = mission.evaluation.injectLog.map((entry) => {

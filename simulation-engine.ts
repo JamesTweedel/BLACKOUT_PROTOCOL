@@ -247,6 +247,71 @@ const WAYPOINTS: Record<string, { lat: number; lon: number }> = {
   NORTH_RIDGE_SHELTER: { lat: 29.7544, lon: -91.1912 },
 };
 
+const FACILITY_EVACUEES: Record<string, number> = {
+  DIALYSIS_CLINIC: 18,
+  CARE_HOME: 31,
+  RESIDENTIAL_ZONE: 25,
+};
+
+const FACILITY_LABELS: Record<string, string> = {
+  DIALYSIS_CLINIC: 'Dialysis Clinic',
+  CARE_HOME: 'Bayou Oaks Care Home',
+  RESIDENTIAL_ZONE: 'Coastal Residential Zone',
+};
+
+// High-water rescue units can ford about 2.5 ft of moving water.
+const HIGH_WATER_FORD_LIMIT_FT = 2.5;
+const ROUTE_HYDROLOGY = {
+  NORTH_RIDGE: { offsetFt: -2.2, maxPassableFt: HIGH_WATER_FORD_LIMIT_FT },
+  SOUTH_UNDERPASS: { offsetFt: 1.6, maxPassableFt: HIGH_WATER_FORD_LIMIT_FT },
+} as const;
+
+// Road flood depth follows the coastal surge stage with a fixed local elevation
+// offset for each corridor.
+function refreshSectorHydrology(command: CommandSubsystemState): void {
+  (Object.keys(ROUTE_HYDROLOGY) as Array<keyof typeof ROUTE_HYDROLOGY>).forEach((id) => {
+    const sector = command.sectors[id];
+    const rule = ROUTE_HYDROLOGY[id];
+    sector.floodDepthFt = Number(Math.max(0, command.floodStageFt + rule.offsetFt).toFixed(2));
+    sector.roadPassable = sector.floodDepthFt <= rule.maxPassableFt;
+  });
+}
+
+// DNP3 data-link CRC (CRC-16/DNP, reflected polynomial 0xA6BC).
+function dnp3Crc(bytes: number[]): number {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = crc & 1 ? (crc >>> 1) ^ 0xa6bc : crc >>> 1;
+    }
+  }
+  return ~crc & 0xffff;
+}
+
+function toHexBytes(bytes: number[]): string {
+  return bytes.map((byte) => (byte & 0xff).toString(16).padStart(2, '0')).join(' ');
+}
+
+// DNP3/TCP read response with valid link and data CRCs: outstation 2 to master 1,
+// transport + application response (all station IIN), Group 30 Variation 3
+// (32-bit analog input without flags), 8-bit start/stop qualifier, point 7.
+function buildDnp3AnalogFrame(valueUs: number): string {
+  const link = [0xc4, 0x01, 0x00, 0x02, 0x00];
+  const linkCrc = dnp3Crc(link);
+  const data = [
+    0xc0, 0xc1, 0x81, 0x00, 0x00,
+    0x1e, 0x03, 0x00, 0x07, 0x07,
+    valueUs & 0xff, (valueUs >>> 8) & 0xff, (valueUs >>> 16) & 0xff, (valueUs >>> 24) & 0xff,
+  ];
+  const dataCrc = dnp3Crc(data);
+  return toHexBytes([
+    0x05, 0x64, 0x13,
+    ...link, linkCrc & 0xff, (linkCrc >>> 8) & 0xff,
+    ...data, dataCrc & 0xff, (dataCrc >>> 8) & 0xff,
+  ]);
+}
+
 function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -262,7 +327,7 @@ function buildScenarioInjects(scenarioId: ScenarioId): InjectRecord[] {
         atSec: 15,
         firedAtSec: null,
         title: 'Attacker second pivot attempt',
-        message: 'IDS reports a second BACnet/IP pivot attempt from 198.51.100.24. Telemetry replay is holding. Contain edge-relay-02 now.',
+        message: 'IDS reports a second DNP3/TCP pivot attempt from 198.51.100.24 on port 20000. Telemetry replay is holding. Contain edge-relay-02 now.',
         severity: 'critical',
         area: 'technical_skills',
         evaluationPrompt: 'Did the Cybersecurity Analyst quarantine edge-relay-02 and stage the scoped IOC rule before the pivot timer expired?',
@@ -274,7 +339,7 @@ function buildScenarioInjects(scenarioId: ScenarioId): InjectRecord[] {
         atSec: 40,
         firedAtSec: null,
         title: 'Voltage regulator set-point drift',
-        message: 'GEN-1 automatic voltage regulator and governor are drifting under the intrusive load. Re-trim before paralleling.',
+        message: 'GEN-1 automatic voltage regulator and governor set-points are drifting after the intrusion. Re-trim before paralleling.',
         severity: 'warning',
         area: 'technical_skills',
         evaluationPrompt: 'Did the Power Systems Engineer re-trim voltage and frequency into the ANSI 25 sync window before closing 52-G1?',
@@ -301,8 +366,8 @@ function buildScenarioInjects(scenarioId: ScenarioId): InjectRecord[] {
         kind: 'scenario',
         atSec: 18,
         firedAtSec: null,
-        title: 'Solvent plume crosses secondary intake',
-        message: 'Downstream grab sample shows the solvent plume has reached the secondary river intake. Raw-water turbidity and conductivity are rising.',
+        title: 'Acid plume crosses secondary intake',
+        message: 'Downstream grab sample shows the acetic acid plume has reached the secondary river intake. Raw-water conductivity and turbidity are rising. Confirm the plant is on reservoir bypass.',
         severity: 'critical',
         area: 'procedures',
         evaluationPrompt: 'Did the Water Quality Technician isolate the raw intake and confirm the bypass loop before dosing?',
@@ -477,7 +542,7 @@ export function createInitialSimulationState(
       busFrequencyHz: 0,
       totalLoadMW: 0,
       totalLoadMVAR: 0,
-      spinningReserveMW: 18,
+      spinningReserveMW: 0,
       disconnectorOpen: false,
       lotoApplied: false,
       meterProvedBefore: false,
@@ -568,11 +633,12 @@ export function createInitialSimulationState(
           timestampSec: 0,
           srcIp: '198.51.100.24',
           dstIp: '10.24.8.12',
-          protocol: 'UDP',
-          dstPort: 47808,
+          protocol: 'TCP',
+          dstPort: 20000,
           targetDevice: 'edge-relay-02',
-          spoofedField: 'analogInput:7 = 438 uS/cm (REPLAY_SEQ_DUP)',
-          hexPayload: '81 0a 00 19 01 04 00 05 0c 0c 00 00 00 07 19 55 44 43 db 80 00',
+          spoofedField: 'AnalogInput 7 = 438 uS/cm (DNP3 REPLAY_SEQ_DUP)',
+          // DNP3/TCP read response for analog input point 7 (438 uS/cm)
+          hexPayload: buildDnp3AnalogFrame(438),
           blocked: false,
         },
       ],
@@ -625,7 +691,7 @@ export function createInitialSimulationState(
         SOUTH_UNDERPASS: {
           id: 'SOUTH_UNDERPASS',
           label: 'South Harbor Underpass',
-          floodDepthFt: 4.9,
+          floodDepthFt: 4.4,
           roadPassable: false,
           evacueesRemaining: 0,
         },
@@ -667,9 +733,9 @@ export function createInitialSimulationState(
     sim.water.basinLevelPct = 43;
     sim.command.floodStageFt = 2.2;
     sim.command.surgeRateFtPerMin = 0.05;
-    sim.command.sectors.SOUTH_UNDERPASS.floodDepthFt = 3.8;
   }
 
+  refreshSectorHydrology(sim.command);
   return sim;
 }
 
@@ -724,6 +790,7 @@ export function executeSimOperation(
         p.totalLoadMVAR = 0;
         gen.outputMW = 0;
         gen.outputMVAR = 0;
+        p.spinningReserveMW = 0;
       }
       updateFeederCurrents(p);
       return { ok: true };
@@ -809,10 +876,10 @@ export function executeSimOperation(
       if (!p.loadSheetLocked) {
         return { ok: false, message: 'INTERLOCK: Lock critical feeder load schedule before starting 18 MW gas turbine.' };
       }
+      // Keep the present governor and AVR set-points so a corrupted set-point
+      // still starts the turbine off-nominal.
       gen.running = true;
-      gen.governorRpm = 3564;
-      gen.frequencyHz = 59.4;
-      gen.voltagePu = 0.94;
+      gen.governorRpm = Math.round((gen.frequencyHz / 60.0) * 3600);
       gen.phaseAngleDeg = 48;
       gen.slipHz = Number((gen.frequencyHz - 60.0).toFixed(2));
       return { ok: true };
@@ -842,7 +909,7 @@ export function executeSimOperation(
       }
       if (targetId === '52-G1') {
         if (!gen.running) return { ok: false, message: 'Start turbine GEN-1 before closing 52-G1.' };
-        const freqOk = Math.abs(gen.frequencyHz - 60.0) <= 0.12;
+        const freqOk = Math.abs(gen.frequencyHz - 60.0) <= 0.10;
         const voltOk = gen.voltagePu >= 0.97 && gen.voltagePu <= 1.03;
         const normAngle = ((gen.phaseAngleDeg + 540) % 360) - 180;
         const phaseOk = Math.abs(normAngle) <= 8.0;
@@ -940,7 +1007,14 @@ export function executeSimOperation(
         return { ok: false, message: `FLOW BAND ERROR: P-204 speed index is ${pump.targetFlowIndex}% (${pump.flowGpm} GPM). Set VFD between 68% and 76%.` };
       }
       w.bypassFlowVerified = true;
+      // Reservoir bypass water is clean source water; it still needs treatment.
       w.trueRawConductivityUs = 510;
+      w.trueTurbidityNtu = 6.5;
+      w.trueChlorineMgL = 0.0;
+      w.truePh = 7.2;
+      if (!sim.cyber.telemetrySpoofActive) {
+        w.reportedRawConductivityUs = w.trueRawConductivityUs;
+      }
       return { ok: true };
     }
 
@@ -1050,8 +1124,8 @@ export function executeSimOperation(
       if (params.ruleStaged) {
         c.firewallRuleStaged = true;
         c.blockedSourceIp = '198.51.100.24';
-        c.blockedPort = 47808;
-        c.blockedProtocol = 'UDP';
+        c.blockedPort = 20000;
+        c.blockedProtocol = 'TCP';
         c.pivotCountdownSec = 30;
       }
       if (params.relayIsolated) {
@@ -1093,21 +1167,39 @@ export function executeSimOperation(
             'TELEMETRY UNVERIFIED: Flood gauge feed is under replay attack. Have the Cybersecurity Analyst authenticate telemetry before tasking field units.',
         };
       }
-      if (routeId === 'SOUTH_UNDERPASS') {
-        return { ok: false, message: 'ROUTE IMPASSABLE: South Harbor Underpass has 4.9 ft surge flooding. Use North Ridge Causeway.' };
+      refreshSectorHydrology(cmdState);
+      if (routeId !== 'NORTH_RIDGE' && routeId !== 'SOUTH_UNDERPASS') {
+        return { ok: false, message: 'ROUTE ERROR: Select a valid evacuation corridor.' };
       }
-      if (!['DIALYSIS_CLINIC', 'CARE_HOME', 'RESIDENTIAL_ZONE'].includes(facilityId)) {
+      const route = cmdState.sectors[routeId];
+      if (!route.roadPassable) {
+        const alternate = Object.values(cmdState.sectors).find(
+          (sector) => sector.id !== routeId && sector.roadPassable,
+        );
+        return {
+          ok: false,
+          message: `ROUTE IMPASSABLE: ${route.label} has ${route.floodDepthFt.toFixed(1)} ft of flood water (high-water vehicle limit ${HIGH_WATER_FORD_LIMIT_FT.toFixed(1)} ft).${alternate ? ` Use ${alternate.label}.` : ' No passable corridor remains.'}`,
+        };
+      }
+      if (!(facilityId in FACILITY_EVACUEES)) {
         return { ok: false, message: 'Select a valid evacuation facility.' };
+      }
+      const evacueeCount = FACILITY_EVACUEES[facilityId];
+      if (evacueeCount > unit.capacity) {
+        return {
+          ok: false,
+          message: `CAPACITY SHORTFALL: ${unit.label} seats ${unit.capacity}; ${FACILITY_LABELS[facilityId]} has ${evacueeCount} evacuees. Assign a unit with at least ${evacueeCount} seats.`,
+        };
       }
       unit.status = 'EN_ROUTE';
       unit.assignedFacilityId = facilityId;
-      unit.routeId = 'NORTH_RIDGE';
+      unit.routeId = routeId;
       unit.totalLegSec = 10;
       unit.etaSec = 10;
       cmdState.radioLog.unshift({
         time: formatTime(sim.tickCount),
         callsign: unit.id,
-        message: `Copy EOC. Rolling North Ridge Causeway toward ${facilityId.replace('_', ' ')}, ETA 10s.`,
+        message: `Copy EOC. Rolling ${route.label} toward ${FACILITY_LABELS[facilityId]}, ETA 10 seconds on the exercise clock.`,
       });
       return { ok: true };
     }
@@ -1115,7 +1207,7 @@ export function executeSimOperation(
     if (operation === 'ORDER_SHELTER_RETURN') {
       const unit = cmdState.units[targetId as 'UNIT-ALPHA' | 'UNIT-BRAVO'];
       if (!unit || unit.status !== 'ON_SCENE') {
-        return { ok: false, message: 'Unit must be ON_SCENE with boarded patients before ordering shelter return.' };
+        return { ok: false, message: 'Unit must be ON_SCENE with evacuees boarded before ordering shelter return.' };
       }
       unit.status = 'RETURNING';
       unit.totalLegSec = 10;
@@ -1123,14 +1215,14 @@ export function executeSimOperation(
       cmdState.radioLog.unshift({
         time: formatTime(sim.tickCount),
         callsign: unit.id,
-        message: `Departing ${unit.assignedFacilityId} with ${unit.patientsLoaded} evacuees aboard, inbound North Ridge Shelter.`,
+        message: `Departing ${FACILITY_LABELS[unit.assignedFacilityId ?? ''] ?? 'the facility'} with ${unit.patientsLoaded} evacuees aboard, inbound North Ridge Shelter.`,
       });
       return { ok: true };
     }
 
     if (operation === 'RECONCILE_EVACUATION') {
       if (!sim.cyber.repeatersSynchronized) {
-        return { ok: false, message: 'COMMS BLOCK: Dispatch repeaters must be synchronized on AES-256 before signing ICS-209 accountability.' };
+        return { ok: false, message: 'COMMS BLOCK: Dispatch repeaters must be synchronized on AES-256 before signing shelter census accountability.' };
       }
       if (!sim.water.releaseAuthorized) {
         return { ok: false, message: 'SHELTER RESOURCE HOLD: Water Quality Technician must certify potable water before closing shelter intake.' };
@@ -1142,7 +1234,7 @@ export function executeSimOperation(
         return { ok: false, message: `Only ${cmdState.reconciledEvacuees}/49 high-priority evacuees have arrived at North Ridge Shelter.` };
       }
       if (med !== 18 || care !== 31 || total !== 49) {
-        return { ok: false, message: 'ICS-209 MANIFEST MISMATCH: Verify Dialysis Clinic (18) + Bayou Oaks Care Home (31) = 49 total evacuees.' };
+        return { ok: false, message: 'SHELTER CENSUS MISMATCH: Verify Dialysis Clinic (18) + Bayou Oaks Care Home (31) = 49 total evacuees.' };
       }
       cmdState.manifestVerified = true;
       return { ok: true };
@@ -1198,11 +1290,11 @@ export function tickSimulation(sim: SimulationState, deltaSec = 1): void {
         timestampSec: sim.tickCount,
         srcIp: '198.51.100.24',
         dstIp: '10.24.8.12',
-        protocol: 'UDP',
-        dstPort: 47808,
+        protocol: 'TCP',
+        dstPort: 20000,
         targetDevice: 'edge-relay-02',
-        spoofedField: `analogInput:7 = ${430 + (sim.tickCount % 9)} uS/cm (REPLAY_SEQ_DUP)`,
-        hexPayload: `81 0a 00 19 01 04 00 05 0c 0c 00 00 00 07 19 ${(sim.tickCount % 255).toString(16).padStart(2, '0')} 44 43 db 80 00`,
+        spoofedField: `AnalogInput 7 = ${430 + (sim.tickCount % 9)} uS/cm (DNP3 REPLAY_SEQ_DUP)`,
+        hexPayload: buildDnp3AnalogFrame(430 + (sim.tickCount % 9)),
         blocked: false,
       });
       if (sim.cyber.livePacketFeed.length > 10) {
@@ -1212,9 +1304,13 @@ export function tickSimulation(sim: SimulationState, deltaSec = 1): void {
   }
 
   // 4. Command subsystem: rising surge hydrology & moving GPS rescue units
-  if (sim.tickCount % 15 === 0 && sim.command.floodStageFt < 4.4) {
-    sim.command.floodStageFt = Number((sim.command.floodStageFt + 0.02).toFixed(2));
+  if (sim.command.floodStageFt < 4.4) {
+    sim.command.floodStageFt = Math.min(
+      4.4,
+      sim.command.floodStageFt + (sim.command.surgeRateFtPerMin * deltaSec) / 60,
+    );
   }
+  refreshSectorHydrology(sim.command);
 
   for (const unit of Object.values(sim.command.units)) {
     if (unit.status === 'EN_ROUTE' && unit.etaSec > 0) {
@@ -1227,11 +1323,11 @@ export function tickSimulation(sim: SimulationState, deltaSec = 1): void {
 
       if (unit.etaSec === 0) {
         unit.status = 'ON_SCENE';
-        unit.patientsLoaded = unit.assignedFacilityId === 'DIALYSIS_CLINIC' ? 18 : unit.assignedFacilityId === 'CARE_HOME' ? 31 : 25;
+        unit.patientsLoaded = FACILITY_EVACUEES[unit.assignedFacilityId ?? ''] ?? 25;
         sim.command.radioLog.unshift({
           time: formatTime(sim.tickCount),
           callsign: unit.id,
-          message: `On scene at ${unit.assignedFacilityId}. ${unit.patientsLoaded} evacuees loaded aboard. Ready for RTB.`,
+          message: `On scene at ${FACILITY_LABELS[unit.assignedFacilityId ?? ''] ?? 'the facility'}. ${unit.patientsLoaded} evacuees loaded aboard. Ready for RTB.`,
         });
       }
     } else if (unit.status === 'RETURNING' && unit.etaSec > 0) {
@@ -1297,14 +1393,18 @@ function fireInjectInternal(sim: SimulationState, inject: InjectRecord, atSec: n
       clampInjectValue(water.reportedRawConductivityUs + effects.reportedConductivityDeltaUs, 0, 5000),
     );
   }
-  if (typeof effects.generatorVoltageDeltaPu === 'number') {
-    gen.voltagePu = Number(clampInjectValue(gen.voltagePu + effects.generatorVoltageDeltaPu, 0.85, 1.15).toFixed(2));
-  }
-  if (typeof effects.generatorFrequencyDeltaHz === 'number') {
-    gen.frequencyHz = Number(clampInjectValue(gen.frequencyHz + effects.generatorFrequencyDeltaHz, 58, 62).toFixed(2));
-    if (gen.running && !sim.power.breakers['52-G1'].closed) {
-      gen.governorRpm = Math.round((gen.frequencyHz / 60) * 3600);
-      gen.slipHz = Number((gen.frequencyHz - 60).toFixed(2));
+  // A paralleled generator is held at bus frequency and voltage, so governor
+  // and AVR set-point drift only shows while breaker 52-G1 is open.
+  if (!sim.power.breakers['52-G1'].closed) {
+    if (typeof effects.generatorVoltageDeltaPu === 'number') {
+      gen.voltagePu = Number(clampInjectValue(gen.voltagePu + effects.generatorVoltageDeltaPu, 0.85, 1.15).toFixed(2));
+    }
+    if (typeof effects.generatorFrequencyDeltaHz === 'number') {
+      gen.frequencyHz = Number(clampInjectValue(gen.frequencyHz + effects.generatorFrequencyDeltaHz, 58, 62).toFixed(2));
+      if (gen.running) {
+        gen.governorRpm = Math.round((gen.frequencyHz / 60) * 3600);
+        gen.slipHz = Number((gen.frequencyHz - 60).toFixed(2));
+      }
     }
   }
   if (typeof effects.pivotCountdownDeltaSec === 'number') {
@@ -1319,6 +1419,7 @@ function fireInjectInternal(sim: SimulationState, inject: InjectRecord, atSec: n
     }
   }
 
+  refreshSectorHydrology(command);
   command.radioLog.unshift({
     time: formatTime(atSec),
     callsign: inject.kind === 'controller' ? 'EXERCISE CONTROL' : 'EOC-NET',
@@ -1350,6 +1451,7 @@ export function triggerInject(sim: SimulationState, injectId: string): InjectRec
 
 export function syncCrisisFromSimulation(crisis: any, sim: SimulationState): void {
   if (!crisis || !sim) return;
+  refreshSectorHydrology(sim.command);
 
   const hospitalPowered = sim.power.busEnergized && sim.power.breakers['52-HOSP'].closed;
   const waterSafe = sim.water.releaseAuthorized && sim.water.valves['XV-305'].open;
@@ -1358,7 +1460,7 @@ export function syncCrisisFromSimulation(crisis: any, sim: SimulationState): voi
 
   crisis.hospitalPowered = hospitalPowered;
   if (!hospitalPowered) {
-    crisis.hospitalFuelHours = Math.max(0.5, Number((6.0 - sim.tickCount / 600).toFixed(1)));
+    crisis.hospitalFuelHours = Math.max(0.5, Number((6.0 - sim.tickCount / 3600).toFixed(1)));
   }
 
   if (hospitalPowered) {
