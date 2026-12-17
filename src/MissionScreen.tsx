@@ -212,7 +212,23 @@ export default function MissionScreen({
   onLeave,
 }: MissionScreenProps) {
   const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
-  const activeRole: LobbyRoleId = mode === 'solo' ? soloActiveRole : (roleId ?? 'engineer');
+  const [multiActiveRole, setMultiActiveRole] = useState<LobbyRoleId | null>(null);
+  const specialistRoles: LobbyRoleId[] = ['hacker', 'engineer', 'technician', 'strategist'];
+  const assignedRoleIds = new Set(players.map((player) => player.roleId).filter(Boolean));
+  const multiplayerRoles: LobbyRoleId[] =
+    roleId === 'controller'
+      ? ['controller']
+      : roleId && specialistRoles.includes(roleId)
+        ? [roleId, ...specialistRoles.filter((r) => r !== roleId && !assignedRoleIds.has(r))]
+        : specialistRoles.filter((r) => !assignedRoleIds.has(r));
+  const availableRoles: LobbyRoleId[] =
+    mode === 'solo' ? [...specialistRoles, 'controller'] : multiplayerRoles;
+  const activeRole: LobbyRoleId =
+    mode === 'solo'
+      ? soloActiveRole
+      : multiActiveRole && availableRoles.includes(multiActiveRole)
+        ? multiActiveRole
+        : roleId ?? availableRoles[0] ?? 'engineer';
 
   const crisis = mission?.crisis;
   const simulation = mission?.simulation;
@@ -302,16 +318,21 @@ export default function MissionScreen({
           </div>
         </div>
 
-        {mode === 'solo' && (
-          <div className="ws-role-switcher" role="tablist" aria-label="Solo specialist console switcher">
-            {(['hacker', 'engineer', 'technician', 'strategist', 'controller'] as LobbyRoleId[]).map((r) => (
+        {availableRoles.length > 1 && (
+          <div
+            className="ws-role-switcher"
+            role="tablist"
+            aria-label={mode === 'solo' ? 'Solo specialist console switcher' : 'Available specialist consoles'}
+          >
+            {availableRoles.map((r) => (
               <button
                 key={r}
                 type="button"
                 role="tab"
                 aria-selected={activeRole === r}
                 className={`ws-role-tab ${activeRole === r ? 'is-active' : ''}`}
-                onClick={() => setSoloActiveRole(r)}
+                title={mode === 'multiplayer' && r === roleId ? 'Your assigned role' : undefined}
+                onClick={() => (mode === 'solo' ? setSoloActiveRole(r) : setMultiActiveRole(r))}
               >
                 <Terminal size={13} />
                 {ROLE_LABELS[r]}
