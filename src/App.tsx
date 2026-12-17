@@ -903,14 +903,20 @@ function LobbyPage() {
 
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
-  const runAction = async (event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', extra: Record<string, unknown> = {}) => {
-    if (!room) return;
+  const runAction = async (
+    event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room',
+    extra: Record<string, unknown> = {},
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!room) return { ok: false, error: 'No active channel.' };
     setActionError('');
     setBusyAction(event);
     try {
       await game.emitRoomAction(event, { roomCode: room.roomCode, playerId: game.playerId, ...extra });
+      return { ok: true };
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to complete request.');
+      const message = err instanceof Error ? err.message : 'Unable to complete request.';
+      setActionError(message);
+      return { ok: false, error: message };
     } finally {
       setBusyAction('');
     }
@@ -943,7 +949,7 @@ function LobbyPage() {
       actionPending={busyAction === 'sim_command' || busyAction === 'controller_inject'}
       actionError={actionError}
       onSimCommand={(workstation, targetId, operation, params) =>
-        void runAction('sim_command', { workstation, targetId, operation, params })
+        runAction('sim_command', { workstation, targetId, operation, params })
       }
       onControllerInject={(payload) => void runAction('controller_inject', payload)}
       onLeave={() => {

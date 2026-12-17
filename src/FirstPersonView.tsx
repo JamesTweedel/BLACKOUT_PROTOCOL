@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Circle,
   Droplets,
   FlaskConical,
   Hand,
@@ -7,7 +21,11 @@ import {
   Network,
   Power,
   Radio,
+  RotateCcw,
   Terminal,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { HackerWorkstation } from './SpecialistWorkstations';
 import {
@@ -24,10 +42,13 @@ import {
   strategistReadouts,
   technicianCompleteText,
   technicianReadouts,
+  type CommandHandler,
+  type FieldCommandFeedback,
   type FieldDrafts,
   type ReadoutItem,
   type RoleId,
 } from './workstation-shared';
+import { playFieldSound, type FieldSoundKind } from './field-audio';
 import './first-person.css';
 
 type FieldViewProps = {
@@ -37,13 +58,89 @@ type FieldViewProps = {
   disabled: boolean;
   drafts: FieldDrafts;
   onDraftsChange: Dispatch<SetStateAction<FieldDrafts>>;
-  onSimCommand?: (
-    workstation: RoleId,
-    targetId: string,
-    operation: string,
-    params?: Record<string, unknown>,
-  ) => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  commandFeedback?: FieldCommandFeedback | null;
+  onDismissFeedback?: () => void;
+  onSimCommand?: CommandHandler;
 };
+
+type FieldGuideStep = { label: string; done: boolean };
+
+type FieldUiValue = {
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  commandFeedback?: FieldCommandFeedback | null;
+  onDismissFeedback?: () => void;
+};
+
+const FieldUiContext = createContext<FieldUiValue>({
+  soundEnabled: false,
+  onToggleSound: () => {},
+});
+
+function FieldGuide({ steps }: { steps: FieldGuideStep[] }) {
+  const currentIndex = steps.findIndex((step) => !step.done);
+  const current = currentIndex >= 0 ? steps[currentIndex] : null;
+  const doneCount = steps.filter((step) => step.done).length;
+  return (
+    <nav className="fpv-guide" data-testid="fpv-guide" aria-label="Field steps">
+      <div className="fpv-guide-head">
+        <span>FIELD SEQUENCE</span>
+        <span>{doneCount}/{steps.length} DONE</span>
+      </div>
+      <div className="fpv-guide-next" data-testid="fpv-next-step" aria-live="polite">
+        {current ? (
+          <><strong>NEXT:</strong> {current.label}</>
+        ) : (
+          <><strong>COMPLETE:</strong> All field steps are done.</>
+        )}
+      </div>
+      <ol className="fpv-guide-list">
+        {steps.map((step, index) => (
+          <li
+            key={step.label}
+            className={`${step.done ? 'is-done' : ''} ${index === currentIndex ? 'is-current' : ''}`.trim()}
+            data-step-status={step.done ? 'done' : index === currentIndex ? 'current' : 'pending'}
+          >
+            {step.done ? <CheckCircle2 size={13} /> : <Circle size={13} />}
+            <span>{step.label}</span>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+function DraftNotice({
+  testId,
+  resetTestId,
+  live,
+  onReset,
+  resetLabel = 'Reset to live',
+}: {
+  testId: string;
+  resetTestId: string;
+  live: string;
+  onReset: () => void;
+  resetLabel?: string;
+}) {
+  return (
+    <div className="fpv-draft-row" data-testid={testId}>
+      <span className="fpv-unsent-badge">UNSENT</span>
+      <span className="fpv-draft-live">Live: {live}</span>
+      <button
+        type="button"
+        className="fpv-reset-btn"
+        data-testid={resetTestId}
+        onClick={onReset}
+        aria-label={resetLabel}
+      >
+        <RotateCcw size={12} /> {resetLabel}
+      </button>
+    </div>
+  );
+}
 
 function HoldButton({
   children,
@@ -67,6 +164,9 @@ function HoldButton({
   const [progress, setProgress] = useState(0);
   const timerRef = useRef<number | null>(null);
   const actuateRef = useRef(onActuate);
+  const { soundEnabled } = useContext(FieldUiContext);
+  const soundKind: FieldSoundKind =
+    variant === 'valve' ? 'valve' : variant === 'lever' ? 'lever' : variant === 'ptt' ? 'ptt' : 'press';
   actuateRef.current = onActuate;
 
   const clearTimer = () => {
@@ -91,6 +191,7 @@ function HoldButton({
       if (next >= 1) {
         clearTimer();
         setProgress(0);
+        playFieldSound(soundKind, soundEnabled);
         actuateRef.current();
       }
     }, 25);
@@ -191,6 +292,7 @@ function FpvFrame({
   location,
   camera,
   readouts,
+  guide,
   banner,
   children,
 }: {
@@ -201,9 +303,11 @@ function FpvFrame({
   location: string;
   camera: string;
   readouts?: ReadoutItem[];
+  guide?: FieldGuideStep[];
   banner?: ReactNode;
   children: ReactNode;
 }) {
+  const { soundEnabled, onToggleSound, commandFeedback, onDismissFeedback } = useContext(FieldUiContext);
   return (
     <section className={`ws-card fpv-card fpv-role-${role} ws-${role}`} data-testid={`field-view-${role}`}>
       <header className="ws-panel-head fpv-head">
@@ -214,14 +318,52 @@ function FpvFrame({
             <div className="ws-panel-sub">{sub}</div>
           </div>
         </div>
-        <span className="fpv-mode-badge">FPV · HANDS-ON</span>
+        <div className="fpv-head-actions">
+          <span className="fpv-mode-badge">FPV · HANDS-ON</span>
+          <button
+            type="button"
+            className="fpv-sound-toggle"
+            data-testid="fpv-sound-toggle"
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? 'Mute field view sound' : 'Enable field view sound'}
+            onClick={onToggleSound}
+          >
+            {soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+            <span>{soundEnabled ? 'SOUND ON' : 'SOUND OFF'}</span>
+          </button>
+        </div>
       </header>
+
+      {commandFeedback ? (
+        <div
+          className={`fpv-feedback is-${commandFeedback.status}`}
+          data-testid="fpv-feedback"
+          role={commandFeedback.status === 'error' ? 'alert' : 'status'}
+          aria-live={commandFeedback.status === 'error' ? 'assertive' : 'polite'}
+        >
+          {commandFeedback.status === 'error' ? (
+            <AlertTriangle size={15} />
+          ) : commandFeedback.status === 'ok' ? (
+            <CheckCircle2 size={15} />
+          ) : (
+            <Radio size={15} />
+          )}
+          <span>{commandFeedback.message}</span>
+          {onDismissFeedback ? (
+            <button type="button" className="fpv-feedback-close" onClick={onDismissFeedback} aria-label="Dismiss field feedback">
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {readouts ? (
         <div className="fpv-status-row">
           {readouts.map((readout) => <Readout key={readout.label} {...readout} />)}
         </div>
       ) : null}
+
+      {guide ? <FieldGuide steps={guide} /> : null}
 
       <div className="fpv-stage">
         <div className="fpv-camera-hud">
@@ -259,9 +401,13 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
   const cmd = createSimCommand('engineer', onSimCommand);
   const patchDraft = (next: Partial<FieldDrafts['engineer']>) =>
     onDraftsChange((prev) => ({ ...prev, engineer: { ...prev.engineer, ...next } }));
-  const governorHz = drafts.engineer.governorHz ?? Number(power.generator.frequencyHz.toFixed(2));
-  const avrPu = drafts.engineer.avrPu ?? Number(power.generator.voltagePu.toFixed(2));
   const gen = power.generator;
+  const liveGovernorHz = Number(gen.frequencyHz.toFixed(2));
+  const liveAvrPu = Number(gen.voltagePu.toFixed(2));
+  const governorHz = drafts.engineer.governorHz ?? liveGovernorHz;
+  const avrPu = drafts.engineer.avrPu ?? liveAvrPu;
+  const governorUnsent = drafts.engineer.governorHz !== null && Math.abs(governorHz - liveGovernorHz) >= 0.005;
+  const avrUnsent = drafts.engineer.avrPu !== null && Math.abs(avrPu - liveAvrPu) >= 0.005;
   const ef1 = power.breakers['52-EF1'];
   const bt1 = power.breakers['52-BT1'];
   const g1 = power.breakers['52-G1'];
@@ -269,6 +415,21 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
   const phases = ['A', 'B', 'C'] as const;
   const phasesDone = phases.every((phase) => power.phaseReadingsVac[phase] !== undefined);
   const { freqOk, voltOk, normAngle, phaseOk, syncWindowReady } = getEngineerSync(power);
+  const steps: FieldGuideStep[] = [
+    { label: 'Open utility breaker 52-EF1 and bus tie 52-BT1', done: !ef1.closed && !bt1.closed },
+    { label: 'Rack out DS-EF1 and apply LOTO', done: power.disconnectorOpen && power.lotoApplied },
+    { label: 'Prove DMM, probe A/B/C, re-prove, close ES-EF1', done: power.meterProvedBefore && phasesDone && power.meterProvedAfter && power.earthSwitchClosed },
+    {
+      label: 'Shed 52-SH and arm HOSP, WTP, COMM at 15 MW',
+      done:
+        !power.breakers['52-SH'].closed &&
+        (['52-HOSP', '52-WTP', '52-COMM'] as const).every((id) => power.breakers[id].closed) &&
+        armedDemand === 15,
+    },
+    { label: 'Lock 15 MW load sheet', done: power.loadSheetLocked },
+    { label: 'Start and excite GEN-1', done: gen.running },
+    { label: 'Tune governor and AVR, then close 52-G1', done: g1.closed },
+  ];
 
   return (
     <FpvFrame
@@ -279,6 +440,7 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
       location="13.8 kV SWITCHGEAR BAY A · FLOOR LEVEL"
       camera="CAM 01 · HEAD MOUNTED"
       readouts={engineerReadouts(power)}
+      guide={steps}
       banner={<CompleteBanner text={engineerCompleteText(crisis, power)} />}
     >
       <div className="fpv-grid">
@@ -289,29 +451,29 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
             <HoldButton
               variant="lever"
               testId="fpv-52-EF1"
-              disabled={disabled || !ef1.closed}
+              disabled={disabled}
               active={!ef1.closed}
-              onActuate={() => cmd('52-EF1', 'OPEN_BREAKER')}
+              onActuate={() => cmd('52-EF1', ef1.closed ? 'OPEN_BREAKER' : 'CLOSE_BREAKER')}
             >
-              {ef1.closed ? 'HOLD LEVER: OPEN 52-EF1' : '52-EF1 OPEN · FAULT CLEARED'}
+              {ef1.closed ? 'HOLD LEVER: OPEN 52-EF1' : '52-EF1 OPEN · HOLD TO CLOSE'}
             </HoldButton>
             <HoldButton
               variant="lever"
               testId="fpv-52-BT1"
-              disabled={disabled || !bt1.closed}
+              disabled={disabled}
               active={!bt1.closed}
-              onActuate={() => cmd('52-BT1', 'OPEN_BREAKER')}
+              onActuate={() => cmd('52-BT1', bt1.closed ? 'OPEN_BREAKER' : 'CLOSE_BREAKER')}
             >
-              {bt1.closed ? 'HOLD LEVER: OPEN 52-BT1' : '52-BT1 OPEN'}
+              {bt1.closed ? 'HOLD LEVER: OPEN 52-BT1' : '52-BT1 OPEN · HOLD TO CLOSE'}
             </HoldButton>
             <HoldButton
               variant="lever"
               testId="fpv-DS-EF1"
-              disabled={disabled || power.disconnectorOpen || power.lotoApplied}
+              disabled={disabled || power.lotoApplied}
               active={power.disconnectorOpen}
               onActuate={() => cmd('DS-EF1', 'TOGGLE_DISCONNECTOR')}
             >
-              {power.disconnectorOpen ? 'DS-EF1 RACKED OUT' : 'HOLD: RACK OUT DS-EF1'}
+              {power.disconnectorOpen ? 'DS-EF1 RACKED OUT · HOLD TO RACK IN' : 'HOLD: RACK OUT DS-EF1'}
             </HoldButton>
             <HoldButton
               testId="fpv-LOTO"
@@ -382,11 +544,11 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
             <HoldButton
               variant="lever"
               testId="fpv-52-SH"
-              disabled={disabled || !power.breakers['52-SH'].closed || power.loadSheetLocked}
+              disabled={disabled || power.loadSheetLocked}
               active={!power.breakers['52-SH'].closed}
-              onActuate={() => cmd('52-SH', 'OPEN_BREAKER')}
+              onActuate={() => cmd('52-SH', power.breakers['52-SH'].closed ? 'OPEN_BREAKER' : 'CLOSE_BREAKER')}
             >
-              {power.breakers['52-SH'].closed ? 'HOLD LEVER: SHED 52-SH' : '52-SH SHED · 7 MW FREED'}
+              {power.breakers['52-SH'].closed ? 'HOLD LEVER: SHED 52-SH' : '52-SH SHED · HOLD TO CLOSE'}
             </HoldButton>
             <div className="fpv-inline-group">
               {feederIds.map((id) => {
@@ -397,11 +559,11 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
                     key={id}
                     variant="lever"
                     testId={`fpv-${id}`}
-                    disabled={disabled || feeder.closed}
+                    disabled={disabled || power.loadSheetLocked}
                     active={feeder.closed}
-                    onActuate={() => cmd(id, 'CLOSE_BREAKER')}
+                    onActuate={() => cmd(id, feeder.closed ? 'OPEN_BREAKER' : 'CLOSE_BREAKER')}
                   >
-                    {feeder.closed ? `${id} CLOSED` : `HOLD LEVER: CLOSE ${id}`}
+                    {feeder.closed ? `${id} CLOSED · HOLD TO OPEN` : `HOLD LEVER: CLOSE ${id}`}
                   </HoldButton>
                 );
               })}
@@ -446,32 +608,54 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
                 {gen.running ? 'GEN-1 RUNNING' : 'HOLD: START & EXCITE GEN-1'}
               </HoldButton>
 
-              <label className="fpv-dial">
-                <span>GOVERNOR SET-POINT · {governorHz.toFixed(2)} Hz (TARGET 59.90–60.10)</span>
-                <input
-                  type="range"
-                  min="58"
-                  max="62"
-                  step="0.01"
-                  value={governorHz}
-                  data-testid="fpv-governor"
-                  disabled={disabled || !gen.running}
-                  onChange={(event) => patchDraft({ governorHz: Number(event.target.value) })}
-                />
-              </label>
-              <label className="fpv-dial">
-                <span>AVR VOLTAGE SET-POINT · {avrPu.toFixed(2)} pu (TARGET 0.97–1.03)</span>
-                <input
-                  type="range"
-                  min="0.85"
-                  max="1.15"
-                  step="0.01"
-                  value={avrPu}
-                  data-testid="fpv-avr"
-                  disabled={disabled || !gen.running}
-                  onChange={(event) => patchDraft({ avrPu: Number(event.target.value) })}
-                />
-              </label>
+              <div className="fpv-dial-group">
+                <label className="fpv-dial">
+                  <span>GOVERNOR SET-POINT · {governorHz.toFixed(2)} Hz (TARGET 59.90–60.10)</span>
+                  <input
+                    type="range"
+                    min="58"
+                    max="62"
+                    step="0.01"
+                    value={governorHz}
+                    data-testid="fpv-governor"
+                    aria-label="Governor set-point in Hz"
+                    disabled={disabled || !gen.running}
+                    onChange={(event) => patchDraft({ governorHz: Number(event.target.value) })}
+                  />
+                </label>
+                {governorUnsent ? (
+                  <DraftNotice
+                    testId="fpv-governor-unsent"
+                    resetTestId="fpv-governor-reset"
+                    live={`${liveGovernorHz.toFixed(2)} Hz`}
+                    onReset={() => patchDraft({ governorHz: null })}
+                  />
+                ) : null}
+              </div>
+              <div className="fpv-dial-group">
+                <label className="fpv-dial">
+                  <span>AVR VOLTAGE SET-POINT · {avrPu.toFixed(2)} pu (TARGET 0.97–1.03)</span>
+                  <input
+                    type="range"
+                    min="0.85"
+                    max="1.15"
+                    step="0.01"
+                    value={avrPu}
+                    data-testid="fpv-avr"
+                    aria-label="Automatic voltage regulator set-point in per-unit"
+                    disabled={disabled || !gen.running}
+                    onChange={(event) => patchDraft({ avrPu: Number(event.target.value) })}
+                  />
+                </label>
+                {avrUnsent ? (
+                  <DraftNotice
+                    testId="fpv-avr-unsent"
+                    resetTestId="fpv-avr-reset"
+                    live={`${liveAvrPu.toFixed(2)} pu`}
+                    onReset={() => patchDraft({ avrPu: null })}
+                  />
+                ) : null}
+              </div>
               <HoldButton
                 testId="fpv-engage-gen"
                 disabled={disabled || !gen.running}
@@ -487,12 +671,12 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onD
               <HoldButton
                 variant="lever"
                 testId="fpv-52-G1"
-                disabled={disabled || !gen.running || g1.closed || g1.lockoutRemainingSec > 0}
+                disabled={disabled || !gen.running || g1.lockoutRemainingSec > 0}
                 active={g1.closed}
-                onActuate={() => cmd('52-G1', 'CLOSE_BREAKER')}
+                onActuate={() => cmd('52-G1', g1.closed ? 'OPEN_BREAKER' : 'CLOSE_BREAKER')}
               >
                 {g1.closed
-                  ? '52-G1 CLOSED · BUS LIVE'
+                  ? '52-G1 CLOSED · BUS LIVE · HOLD TO OPEN'
                   : g1.lockoutRemainingSec > 0
                     ? `SEL LOCKOUT ${g1.lockoutRemainingSec}s`
                     : 'HOLD LEVER: CLOSE 52-G1'}
@@ -523,12 +707,56 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
   const draft = drafts.technician;
   const { sampleId, sealNumber, condLow, condHigh, turbZero, turbSpan, ph4, ph7, doseLbs, chemical } = draft;
   const pumpTarget = water.pumps?.['P-204']?.targetFlowIndex;
-  const pumpIndex = draft.pumpIndex ?? (typeof pumpTarget === 'number' && pumpTarget > 0 ? pumpTarget : 50);
+  const livePumpIndex = typeof pumpTarget === 'number' ? pumpTarget : 0;
+  const pumpIndex = draft.pumpIndex ?? livePumpIndex;
+  const pumpUnsent = draft.pumpIndex !== null && draft.pumpIndex !== livePumpIndex;
   const xv101 = water.valves['XV-101'];
   const xv202 = water.valves['XV-202'];
   const xv305 = water.valves['XV-305'];
   const p204 = water.pumps['P-204'];
   const latestSample = water.samples?.[water.samples.length - 1];
+  const liveSampleId = water.custodyRecord.logged ? water.custodyRecord.sampleId : '';
+  const liveSealNumber = water.custodyRecord.logged ? water.custodyRecord.sealNumber : '';
+  const custodyUnsent = sampleId !== liveSampleId || sealNumber !== liveSealNumber;
+  const liveCalibration = water.calibration.allCalibrated
+    ? { condLow: '1413', condHigh: '12880', turbZero: '0', turbSpan: '20', ph4: '4', ph7: '7' }
+    : { condLow: '', condHigh: '', turbZero: '', turbSpan: '', ph4: '', ph7: '' };
+  const calibrationWithinTolerance = (value: string, target: number, tolerance: number) => {
+    const trimmed = value.trim();
+    if (trimmed === '') return false;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && Math.abs(parsed - target) <= tolerance;
+  };
+  const calibrationMatchesLive =
+    calibrationWithinTolerance(condLow, 1413, 20) &&
+    calibrationWithinTolerance(condHigh, 12880, 100) &&
+    calibrationWithinTolerance(turbZero, 0, 0.1) &&
+    calibrationWithinTolerance(turbSpan, 20, 0.5) &&
+    calibrationWithinTolerance(ph4, 4, 0.05) &&
+    calibrationWithinTolerance(ph7, 7, 0.05);
+  const calibrationHasDraft = [condLow, condHigh, turbZero, turbSpan, ph4, ph7].some(
+    (value) => value !== '',
+  );
+  const calibrationUnsent = water.calibration.allCalibrated
+    ? !calibrationMatchesLive
+    : calibrationHasDraft;
+  const liveChemical = water.chemicalType === 'alum' ? 'alum' : 'hypochlorite';
+  const liveDose = water.chemicalDoseLbs > 0 ? String(water.chemicalDoseLbs) : '';
+  const chemicalUnsent = chemical !== liveChemical || doseLbs !== liveDose;
+  const steps: FieldGuideStep[] = [
+    { label: 'Shut XV-101 and open XV-202', done: !xv101.open && xv202.open },
+    { label: 'Run P-204 in 68–76% band and prove bypass flow', done: water.bypassFlowVerified },
+    { label: 'Log sample custody', done: water.custodyRecord.logged },
+    { label: 'Calibrate lab bench', done: water.calibration.allCalibrated },
+    { label: 'Analyze raw sample', done: water.samples.length > 0 },
+    { label: 'Dose clearwell chemical batch', done: water.chemicalDoseLbs > 0 },
+    {
+      label: 'Run turbidity, conductivity, and chlorine assays',
+      done: water.postAssays.turbidityRun && water.postAssays.conductivityRun && water.postAssays.residualRun,
+    },
+    { label: 'Sign QC release', done: water.releaseAuthorized },
+    { label: 'Open XV-305 to city main', done: xv305.open },
+  ];
 
   return (
     <FpvFrame
@@ -539,6 +767,7 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
       location="WTP PUMP ROOM B · VALVE MANIFOLD 2"
       camera="CAM 02 · CHEST MOUNTED"
       readouts={technicianReadouts(water)}
+      guide={steps}
       banner={<CompleteBanner text={technicianCompleteText(crisis, water, xv305)} />}
     >
       <div className="fpv-grid">
@@ -571,19 +800,30 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
           <div className="fpv-panel-title">02 // P-204 TRANSFER PUMP &amp; VFD</div>
           <p className="fpv-panel-hint">Set the VFD into the 68–76% flow band and start the pump after bypass is open.</p>
           <div className="fpv-control-list">
-            <label className="fpv-dial">
-              <span>P-204 VFD ({pumpIndex}% · TARGET 68–76) · {p204.running ? `${p204.flowGpm} GPM · ${p204.dischargePsi} PSI` : 'STOPPED'}</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={pumpIndex}
-                data-testid="fpv-vfd"
-                disabled={disabled || !water.powered}
-                onChange={(event) => patchDraft({ pumpIndex: Number(event.target.value) })}
-              />
-            </label>
+            <div className="fpv-dial-group">
+              <label className="fpv-dial">
+                <span>P-204 VFD ({pumpIndex}% · TARGET 68–76) · {p204.running ? `${p204.flowGpm} GPM · ${p204.dischargePsi} PSI` : 'STOPPED'}</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={pumpIndex}
+                  data-testid="fpv-vfd"
+                  aria-label="P-204 variable frequency drive speed in percent"
+                  disabled={disabled || !water.powered}
+                  onChange={(event) => patchDraft({ pumpIndex: Number(event.target.value) })}
+                />
+              </label>
+              {pumpUnsent ? (
+                <DraftNotice
+                  testId="fpv-vfd-unsent"
+                  resetTestId="fpv-vfd-reset"
+                  live={`${livePumpIndex}% · ${p204.running ? 'running' : 'stopped'}`}
+                  onReset={() => patchDraft({ pumpIndex: null })}
+                />
+              ) : null}
+            </div>
             <div className="fpv-inline-group">
               <HoldButton
                 testId="fpv-apply-vfd"
@@ -608,15 +848,44 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
           <div className="fpv-panel-title">03 // FIELD LAB BENCH · CUSTODY &amp; CALIBRATION</div>
           <p className="fpv-panel-hint">Log the sealed sample, enter NIST standards (1413 / 12880 µS, 0 / 20 NTU, pH 4 / 7), then run the raw sample.</p>
           <div className="fpv-input-grid">
-            <input placeholder="Sample ID (e.g. GC-RW-041)" value={sampleId} onChange={(event) => patchDraft({ sampleId: event.target.value })} disabled={disabled} />
-            <input placeholder="Tamper Seal # (e.g. SEAL-8841)" value={sealNumber} onChange={(event) => patchDraft({ sealNumber: event.target.value })} disabled={disabled} />
-            <input placeholder="Cond Low (µS/cm)" value={condLow} onChange={(event) => patchDraft({ condLow: event.target.value })} disabled={disabled} />
-            <input placeholder="Cond High (µS/cm)" value={condHigh} onChange={(event) => patchDraft({ condHigh: event.target.value })} disabled={disabled} />
-            <input placeholder="Turb Zero (NTU)" value={turbZero} onChange={(event) => patchDraft({ turbZero: event.target.value })} disabled={disabled} />
-            <input placeholder="Turb Span (NTU)" value={turbSpan} onChange={(event) => patchDraft({ turbSpan: event.target.value })} disabled={disabled} />
-            <input placeholder="pH Low Buffer" value={ph4} onChange={(event) => patchDraft({ ph4: event.target.value })} disabled={disabled} />
-            <input placeholder="pH Mid Buffer" value={ph7} onChange={(event) => patchDraft({ ph7: event.target.value })} disabled={disabled} />
+            <input placeholder="Sample ID (e.g. GC-RW-041)" aria-label="Sample ID" value={sampleId} onChange={(event) => patchDraft({ sampleId: event.target.value })} disabled={disabled} />
+            <input placeholder="Tamper Seal # (e.g. SEAL-8841)" aria-label="Tamper seal number" value={sealNumber} onChange={(event) => patchDraft({ sealNumber: event.target.value })} disabled={disabled} />
+            <input placeholder="Cond Low (µS/cm)" aria-label="Low conductivity calibration standard" value={condLow} onChange={(event) => patchDraft({ condLow: event.target.value })} disabled={disabled} />
+            <input placeholder="Cond High (µS/cm)" aria-label="High conductivity calibration standard" value={condHigh} onChange={(event) => patchDraft({ condHigh: event.target.value })} disabled={disabled} />
+            <input placeholder="Turb Zero (NTU)" aria-label="Zero turbidity calibration standard" value={turbZero} onChange={(event) => patchDraft({ turbZero: event.target.value })} disabled={disabled} />
+            <input placeholder="Turb Span (NTU)" aria-label="Span turbidity calibration standard" value={turbSpan} onChange={(event) => patchDraft({ turbSpan: event.target.value })} disabled={disabled} />
+            <input placeholder="pH Low Buffer" aria-label="Low pH buffer" value={ph4} onChange={(event) => patchDraft({ ph4: event.target.value })} disabled={disabled} />
+            <input placeholder="pH Mid Buffer" aria-label="Mid pH buffer" value={ph7} onChange={(event) => patchDraft({ ph7: event.target.value })} disabled={disabled} />
           </div>
+          {custodyUnsent || calibrationUnsent ? (
+            <div className="fpv-draft-stack">
+              {custodyUnsent ? (
+                <DraftNotice
+                  testId="fpv-custody-unsent"
+                  resetTestId="fpv-custody-reset"
+                  live={water.custodyRecord.logged ? `${liveSampleId} / ${liveSealNumber}` : 'no custody record'}
+                  onReset={() => patchDraft({ sampleId: liveSampleId, sealNumber: liveSealNumber })}
+                />
+              ) : null}
+              {calibrationUnsent ? (
+                <DraftNotice
+                  testId="fpv-calibration-unsent"
+                  resetTestId="fpv-calibration-reset"
+                  live={water.calibration.allCalibrated ? '1413 / 12880 / 0 / 20 / 4 / 7' : 'not calibrated'}
+                  onReset={() =>
+                    patchDraft({
+                      condLow: liveCalibration.condLow,
+                      condHigh: liveCalibration.condHigh,
+                      turbZero: liveCalibration.turbZero,
+                      turbSpan: liveCalibration.turbSpan,
+                      ph4: liveCalibration.ph4,
+                      ph7: liveCalibration.ph7,
+                    })
+                  }
+                />
+              ) : null}
+            </div>
+          ) : null}
           <div className="fpv-inline-group">
             <HoldButton
               testId="fpv-log-custody"
@@ -668,8 +937,16 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
                 <option value="hypochlorite">12% Sodium Hypochlorite (NaOCl)</option>
                 <option value="alum">Aluminum Sulfate Coagulant</option>
               </select>
-              <input type="number" placeholder="Mass (lb)" value={doseLbs} onChange={(event) => patchDraft({ doseLbs: event.target.value })} disabled={disabled} />
+              <input type="number" placeholder="Mass (lb)" aria-label="Chemical dose mass in pounds" value={doseLbs} onChange={(event) => patchDraft({ doseLbs: event.target.value })} disabled={disabled} />
             </div>
+            {chemicalUnsent ? (
+              <DraftNotice
+                testId="fpv-chemical-unsent"
+                resetTestId="fpv-chemical-reset"
+                live={water.chemicalDoseLbs > 0 ? `${liveChemical} · ${liveDose} lb` : 'no batch injected'}
+                onReset={() => patchDraft({ chemical: liveChemical, doseLbs: liveDose })}
+              />
+            ) : null}
             <HoldButton
               testId="fpv-inject-chemical"
               disabled={disabled || !doseLbs || water.chemicalDoseLbs > 0}
@@ -715,11 +992,15 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, o
             <HoldButton
               variant="valve"
               testId="fpv-XV-305"
-              disabled={disabled || !water.releaseAuthorized || xv305.open}
+              disabled={disabled || !water.releaseAuthorized}
               active={xv305.open}
-              onActuate={() => cmd('XV-305', 'SET_VALVE', { open: true })}
+              onActuate={() => cmd('XV-305', 'SET_VALVE', { open: !xv305.open })}
             >
-              {xv305.open ? 'XV-305 OPEN · CITY MAIN ONLINE' : water.releaseAuthorized ? 'HOLD WHEEL: OPEN XV-305' : 'XV-305 LOCKED · QC HOLD'}
+              {xv305.open
+                ? 'XV-305 OPEN · CITY MAIN ONLINE · HOLD TO CLOSE'
+                : water.releaseAuthorized
+                  ? 'HOLD WHEEL: OPEN XV-305'
+                  : 'XV-305 LOCKED · QC HOLD'}
             </HoldButton>
           </div>
         </div>
@@ -755,6 +1036,25 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
       selectedUnitState &&
       selectedUnitState.status === 'STAGED',
   );
+  const defaultUnit = alpha?.status === 'STAGED' ? 'UNIT-ALPHA' : bravo?.status === 'STAGED' ? 'UNIT-BRAVO' : selectedUnit;
+  const mapUnsent = selectedRoute !== '' || selectedFacility !== '';
+  const radioUnsent = selectedUnit !== defaultUnit;
+  const liveCensus = cmdState.manifestVerified
+    ? { medicalCount: '18', careCount: '31', shelterCount: '49' }
+    : { medicalCount: '', careCount: '', shelterCount: '' };
+  const censusUnsent =
+    medicalCount !== liveCensus.medicalCount ||
+    careCount !== liveCensus.careCount ||
+    shelterCount !== liveCensus.shelterCount;
+  const steps: FieldGuideStep[] = [
+    { label: 'Authenticate flood telemetry with the Cybersecurity Analyst', done: telemetryTrusted },
+    {
+      label: 'Plot a passable route and dispatch a rescue unit',
+      done: Boolean(crisis?.evacuationStatus && crisis.evacuationStatus !== 'not_started'),
+    },
+    { label: 'Bring all 49 priority evacuees to North Ridge Shelter', done: cmdState.reconciledEvacuees >= 49 },
+    { label: 'Certify the 49-person shelter census', done: cmdState.manifestVerified },
+  ];
 
   return (
     <FpvFrame
@@ -765,6 +1065,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
       location="PARISH EOC · MOBILE COMMAND TENT"
       camera="CAM 03 · DESK LEVEL"
       readouts={strategistReadouts(cmdState, radioOnline)}
+      guide={steps}
       banner={<CompleteBanner text={strategistCompleteText(crisis, cmdState)} />}
     >
       {!telemetryTrusted ? (
@@ -780,6 +1081,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
             <button
               type="button"
               className={`fpv-map-pin ${selectedRoute === 'NORTH_RIDGE' ? 'is-selected' : ''}`}
+              aria-pressed={selectedRoute === 'NORTH_RIDGE'}
               disabled={disabled}
               onClick={() => patchDraft({ selectedRoute: 'NORTH_RIDGE' })}
             >
@@ -789,6 +1091,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
             <button
               type="button"
               className={`fpv-map-pin danger ${selectedRoute === 'SOUTH_UNDERPASS' ? 'is-selected' : ''}`}
+              aria-pressed={selectedRoute === 'SOUTH_UNDERPASS'}
               disabled={disabled}
               onClick={() => patchDraft({ selectedRoute: 'SOUTH_UNDERPASS' })}
             >
@@ -803,6 +1106,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
                 key={facilityId}
                 type="button"
                 className={`fpv-site ${selectedFacility === facilityId ? 'is-selected' : ''}`}
+                aria-pressed={selectedFacility === facilityId}
                 disabled={disabled}
                 onClick={() => patchDraft({ selectedFacility: facilityId })}
               >
@@ -811,6 +1115,15 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
               </button>
             ))}
           </div>
+          {mapUnsent ? (
+            <DraftNotice
+              testId="fpv-map-unsent"
+              resetTestId="fpv-map-reset"
+              live="no pending route or site"
+              resetLabel="Clear selection"
+              onReset={() => patchDraft({ selectedRoute: '', selectedFacility: '' })}
+            />
+          ) : null}
           <HoldButton
             variant="ptt"
             testId="fpv-ptt-dispatch"
@@ -846,6 +1159,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
                     <button
                       type="button"
                       className={`fpv-select-btn ${selected ? 'is-selected' : ''}`}
+                      aria-pressed={selected}
                       disabled={disabled}
                       onClick={() => patchDraft({ selectedUnit: unit.id })}
                     >
@@ -866,6 +1180,15 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
               );
             })}
           </div>
+          {radioUnsent ? (
+            <DraftNotice
+              testId="fpv-radio-unsent"
+              resetTestId="fpv-radio-reset"
+              live={`${cmdState.units[defaultUnit]?.label ?? 'UNIT-ALPHA'} radio`}
+              resetLabel="Reset radio"
+              onReset={() => patchDraft({ selectedUnit: defaultUnit })}
+            />
+          ) : null}
           {(cmdState.radioLog ?? []).length > 0 ? (
             <div className="fpv-radio-log">
               {cmdState.radioLog.slice(0, 3).map((entry: any, index: number) => (
@@ -895,6 +1218,21 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
                   <input type="number" min="0" value={shelterCount} onChange={(event) => patchDraft({ shelterCount: event.target.value })} placeholder="Total" disabled={disabled} />
                 </label>
               </div>
+              {censusUnsent ? (
+                <DraftNotice
+                  testId="fpv-census-unsent"
+                  resetTestId="fpv-census-reset"
+                  live={cmdState.manifestVerified ? '18 / 31 / 49 certified' : 'not certified'}
+                  resetLabel="Reset counts"
+                  onReset={() =>
+                    patchDraft({
+                      medicalCount: liveCensus.medicalCount,
+                      careCount: liveCensus.careCount,
+                      shelterCount: liveCensus.shelterCount,
+                    })
+                  }
+                />
+              ) : null}
               <HoldButton
                 testId="fpv-certify-census"
                 disabled={disabled || !medicalCount || !careCount || !shelterCount}
@@ -926,9 +1264,54 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, o
 // ============================================================================
 function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDraftsChange }: Omit<FieldViewProps, 'role'>) {
   const cyber = simulation?.cyber;
+  const { soundEnabled } = useContext(FieldUiContext);
+  const previousCyberRef = useRef<{
+    edgeRelayCompromised: boolean;
+    firewallRuleStaged: boolean;
+    firewallRuleApplied: boolean;
+    repeatersSynchronized: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!cyber) return;
+    const snapshot = {
+      edgeRelayCompromised: Boolean(cyber.edgeRelayCompromised),
+      firewallRuleStaged: Boolean(cyber.firewallRuleStaged),
+      firewallRuleApplied: Boolean(cyber.firewallRuleApplied),
+      repeatersSynchronized: Boolean(cyber.repeatersSynchronized),
+    };
+    const previous = previousCyberRef.current;
+    previousCyberRef.current = snapshot;
+    if (!previous) return;
+    if (
+      previous.edgeRelayCompromised !== snapshot.edgeRelayCompromised ||
+      previous.firewallRuleStaged !== snapshot.firewallRuleStaged ||
+      previous.firewallRuleApplied !== snapshot.firewallRuleApplied ||
+      previous.repeatersSynchronized !== snapshot.repeatersSynchronized
+    ) {
+      playFieldSound('relay', soundEnabled);
+    }
+  }, [
+    cyber?.edgeRelayCompromised,
+    cyber?.firewallRuleStaged,
+    cyber?.firewallRuleApplied,
+    cyber?.repeatersSynchronized,
+    soundEnabled,
+  ]);
+
   if (!cyber) {
     return <LoadingField role="hacker" icon={<Terminal size={19} />} title="OT SECURITY OPERATIONS DESK" sub="CYBERSECURITY ANALYST · INITIALIZING FIELD VIEW" />;
   }
+
+  const steps: FieldGuideStep[] = [
+    { label: 'Stage the perimeter IOC drop rule', done: cyber.firewallRuleStaged || cyber.firewallRuleApplied },
+    {
+      label: 'Quarantine edge-relay-02 and verify telemetry',
+      done: cyber.firewallRuleApplied && !cyber.edgeRelayCompromised && !cyber.telemetrySpoofActive,
+    },
+    { label: 'Synchronize R1 and R2 on CH-7 AES-256', done: cyber.repeatersSynchronized },
+  ];
+  const cliInput = drafts.hacker.cliInput;
 
   return (
     <FpvFrame
@@ -939,6 +1322,7 @@ function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDra
       location="OT-SOC NODE 01 · FIELD LAPTOP"
       camera="CAM 04 · DESK LEVEL"
       readouts={hackerReadouts(cyber)}
+      guide={steps}
     >
       <div className="fpv-soc-layout">
         <div className="fpv-server-rack" aria-label="Field relay rack status">
@@ -967,7 +1351,7 @@ function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDra
               simulation={simulation}
               disabled={disabled}
               onSimCommand={onSimCommand}
-              commandDraft={drafts.hacker.cliInput}
+              commandDraft={cliInput}
               onCommandDraftChange={(value) =>
                 onDraftsChange((prev) => ({ ...prev, hacker: { ...prev.hacker, cliInput: value } }))
               }
@@ -977,6 +1361,17 @@ function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDra
           <div className="fpv-keyboard-hint">
             <Terminal size={12} /> MANUAL TERMINAL · TYPE / TAB / ENTER
           </div>
+          {cliInput ? (
+            <DraftNotice
+              testId="fpv-hacker-draft-unsent"
+              resetTestId="fpv-hacker-draft-reset"
+              live="command line empty"
+              resetLabel="Clear draft"
+              onReset={() =>
+                onDraftsChange((prev) => ({ ...prev, hacker: { ...prev.hacker, cliInput: '' } }))
+              }
+            />
+          ) : null}
         </div>
       </div>
     </FpvFrame>
@@ -984,8 +1379,34 @@ function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDra
 }
 
 export default function FirstPersonView(props: FieldViewProps) {
-  if (props.role === 'engineer') return <FieldEngineer {...props} />;
-  if (props.role === 'technician') return <FieldTechnician {...props} />;
-  if (props.role === 'strategist') return <FieldStrategist {...props} />;
-  return <FieldHacker {...props} />;
+  const soundRef = useRef(props.soundEnabled);
+  soundRef.current = props.soundEnabled;
+  const feedbackId = props.commandFeedback?.id ?? null;
+  const feedbackStatus = props.commandFeedback?.status ?? null;
+
+  useEffect(() => {
+    if (!feedbackId || feedbackStatus === 'pending') return;
+    playFieldSound(feedbackStatus === 'ok' ? 'ok' : 'error', soundRef.current);
+  }, [feedbackId, feedbackStatus]);
+
+  const value: FieldUiValue = {
+    soundEnabled: props.soundEnabled,
+    onToggleSound: props.onToggleSound,
+    commandFeedback: props.commandFeedback,
+    onDismissFeedback: props.onDismissFeedback,
+  };
+
+  return (
+    <FieldUiContext.Provider value={value}>
+      {props.role === 'engineer' ? (
+        <FieldEngineer {...props} />
+      ) : props.role === 'technician' ? (
+        <FieldTechnician {...props} />
+      ) : props.role === 'strategist' ? (
+        <FieldStrategist {...props} />
+      ) : (
+        <FieldHacker {...props} />
+      )}
+    </FieldUiContext.Provider>
+  );
 }

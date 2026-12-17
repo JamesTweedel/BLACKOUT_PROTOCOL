@@ -46,6 +46,13 @@
   gap: 10px;
 }
 
+.fpv-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .fpv-mode-badge {
   display: inline-flex;
   align-items: center;
@@ -60,6 +67,241 @@
   font-weight: 700;
   letter-spacing: 0.12em;
   white-space: nowrap;
+}
+
+.fpv-sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid #2a424f;
+  background: #081117;
+  color: #9cb0bc;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.fpv-sound-toggle[aria-pressed="true"] {
+  border-color: rgba(103, 232, 249, 0.55);
+  color: #67e8f9;
+}
+
+.fpv-sound-toggle:hover {
+  border-color: #00cfe8;
+  color: #e6fbff;
+}
+
+.fpv-feedback {
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #2a424f;
+  border-radius: 6px;
+  background: rgba(7, 18, 24, 0.97);
+  color: #cbd9e2;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.fpv-feedback > svg {
+  flex: 0 0 15px;
+  margin-top: 1px;
+}
+
+.fpv-feedback > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fpv-feedback.is-ok {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(7, 30, 25, 0.97);
+  color: #a7f3d0;
+}
+
+.fpv-feedback.is-error {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(38, 11, 13, 0.97);
+  color: #fecaca;
+}
+
+.fpv-feedback.is-pending {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(31, 23, 8, 0.97);
+  color: #fde68a;
+}
+
+.fpv-feedback-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  padding: 0;
+  border: 1px solid #365364;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.fpv-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #1e3946;
+  border-radius: 6px;
+  background: rgba(5, 14, 20, 0.78);
+  min-width: 0;
+}
+
+.fpv-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #67e8f9;
+}
+
+.fpv-guide-next {
+  padding: 6px 8px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.08);
+  color: #fde68a;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fpv-guide-next strong {
+  color: #fbbf24;
+  letter-spacing: 0.06em;
+}
+
+.fpv-guide-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fpv-guide-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  color: #7c93a2;
+  font-size: 0.67rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fpv-guide-list li svg {
+  flex: 0 0 13px;
+  margin-top: 2px;
+}
+
+.fpv-guide-list li.is-current {
+  color: #fde68a;
+}
+
+.fpv-guide-list li.is-done {
+  color: #6ee7b7;
+}
+
+.fpv-card button {
+  min-height: 44px;
+}
+
+.fpv-card input:not([type="range"]),
+.fpv-card select {
+  min-height: 40px;
+}
+
+.fpv-card button:focus-visible,
+.fpv-card input:focus-visible,
+.fpv-card select:focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+
+.fpv-dial-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fpv-draft-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fpv-draft-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fpv-unsent-badge {
+  padding: 2px 6px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.fpv-draft-live {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: #8ea4b3;
+  font-size: 0.66rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fpv-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid #365364;
+  border-radius: 5px;
+  background: #0a151c;
+  color: #cbd9e2;
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.fpv-reset-btn:hover {
+  border-color: #00cfe8;
+  color: #ffffff;
 }
 
 .fpv-status-row {
@@ -278,11 +520,17 @@
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: none;
+  min-height: 44px;
   user-select: none;
   -webkit-user-select: none;
   overflow: hidden;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 0 #050b0f;
+  transition: border-color 0.12s ease, transform 0.08s ease;
+}
+
+.fpv-hold-btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .fpv-hold-btn:hover:not(:disabled) {
@@ -549,6 +797,7 @@
   gap: 3px;
   width: 100%;
   min-width: 0;
+  min-height: 44px;
   padding: 8px 9px;
   border: 1px solid #2a424f;
   border-radius: 6px;
@@ -752,8 +1001,49 @@
   min-width: 0;
 }
 
+.fpv-laptop-bezel .ws-pcap-row {
+  grid-template-columns: 1fr;
+  gap: 2px 6px;
+}
+
+.fpv-laptop-bezel .ws-pcap-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fpv-laptop-bezel .ws-subhead {
+  overflow-wrap: anywhere;
+}
+
 .fpv-laptop-bezel .ws-terminal {
   max-height: 230px;
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.fpv-laptop-bezel .ws-term-out,
+.fpv-laptop-bezel .ws-term-prompt {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.fpv-laptop-bezel .ws-terminal * {
+  min-width: 0;
+}
+
+.fpv-laptop-bezel .ws-term-form {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.fpv-laptop-bezel .ws-term-caret {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.fpv-laptop-bezel .ws-term-form input {
+  min-width: 0;
+  width: 0;
 }
 
 .fpv-keyboard-hint {
@@ -765,6 +1055,42 @@
   font-size: 0.62rem;
   letter-spacing: 0.08em;
   color: #67e8f9;
+}
+
+.fpv-keyboard-hint ~ .fpv-draft-row {
+  margin-top: 6px;
+}
+
+@keyframes fpv-led-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.fpv-led.is-good,
+.fpv-led.is-warn,
+.fpv-led.is-bad {
+  animation: fpv-led-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fpv-led,
+  .fpv-hold-btn,
+  .fpv-hold-valve .fpv-wheel {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+[data-motion="reduced"] .fpv-led,
+[data-motion="reduced"] .fpv-hold-btn,
+[data-motion="reduced"] .fpv-hold-valve .fpv-wheel {
+  animation: none !important;
+  transition: none !important;
 }
 
 @media (max-width: 760px) {
@@ -784,5 +1110,53 @@
 
   .fpv-panel {
     padding: 9px;
+  }
+}
+
+@media (max-width: 480px) {
+  .fpv-stage {
+    min-height: 0;
+    padding: 40px 8px 10px;
+  }
+
+  .fpv-glove {
+    width: 64px;
+    height: 50px;
+    bottom: -16px;
+    opacity: 0.22;
+  }
+
+  .fpv-camera-hud {
+    gap: 2px 8px;
+    font-size: 0.52rem;
+  }
+
+  .fpv-panel {
+    padding: 8px;
+  }
+
+  .fpv-grid {
+    gap: 8px;
+  }
+
+  .fpv-head-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .fpv-guide-list {
+    grid-template-columns: 1fr;
+  }
+
+  .fpv-laptop-bezel {
+    padding: 6px;
+  }
+
+  .fpv-laptop-bezel .ws-term-caret {
+    font-size: 0.6rem;
+  }
+
+  .fpv-feedback {
+    padding: 8px;
   }
 }

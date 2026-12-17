@@ -319,6 +319,7 @@ export function HackerWorkstation({
               }
             }}
             placeholder='Enter forensic/mitigation command (type "help")...'
+            aria-label="Terminal command"
           />
         </form>
       </div>

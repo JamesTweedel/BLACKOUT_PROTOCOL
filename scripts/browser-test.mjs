@@ -1020,6 +1020,19 @@ async function openFieldRole(page, label, role) {
   await page.waitForSelector(`[data-testid="field-view-${role}"] .fpv-stage`);
 }
 
+async function pressHeldControl(page, testId, holdMs = 650) {
+  const control = page.getByTestId(testId);
+  await control.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(80);
+  const box = await control.boundingBox();
+  if (!box) throw new Error(`Field control is not visible: ${testId}`);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+}
+
 async function holdFieldControl(page, testId, holdMs = 650) {
   await waitFor(
     page,
@@ -1031,32 +1044,40 @@ async function holdFieldControl(page, testId, holdMs = 650) {
     testId,
     15000,
   );
-  const control = page.getByTestId(testId);
-  await control.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(80);
-  const box = await control.boundingBox();
-  if (!box) throw new Error(`Field control is not visible: ${testId}`);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-  await page.waitForTimeout(120);
+  await pressHeldControl(page, testId, holdMs);
   await noErrorBanner(page, `field control ${testId}`);
 }
 
 async function checkFieldDraftRetention(page) {
   const host = page.locator('.mission-workstation-host');
 
-  // Engineer: unsent governor and AVR settings.
+  // Engineer: unsent governor and AVR settings, plus reset-to-live.
   await setRangeValue(page.getByTestId('fpv-governor'), 59.97);
   await setRangeValue(page.getByTestId('fpv-avr'), 1.01);
   await waitFieldText(page, 'GOVERNOR SET-POINT · 59.97 Hz');
   await waitFieldText(page, 'AVR VOLTAGE SET-POINT · 1.01 pu');
+  assert(await page.getByTestId('fpv-governor-unsent').isVisible(), 'FPV engineer governor draft shows an unsent mark');
+  assert((await page.getByTestId('fpv-governor-unsent').innerText()).includes('Live: 60.00 Hz'), 'FPV engineer governor draft shows the live value');
+  await page.getByTestId('fpv-governor-reset').click();
+  await waitFor(
+    page,
+    'governor draft reset to live',
+    () => {
+      const input = document.querySelector('[data-testid="fpv-governor"]');
+      return Boolean(input && Number(input.value) === 60 && !document.querySelector('[data-testid="fpv-governor-unsent"]'));
+    },
+    null,
+    8000,
+  );
+  await setRangeValue(page.getByTestId('fpv-governor'), 59.97);
+  await waitFieldText(page, 'GOVERNOR SET-POINT · 59.97 Hz');
 
   // Hacker: unsent terminal command.
   await openFieldRole(page, 'Cybersecurity Analyst', 'hacker');
   await page.waitForSelector('.fpv-laptop-bezel .ws-term-form input');
   await page.locator('.fpv-laptop-bezel .ws-term-form input').fill('quarantine edge-');
+  assert(await page.getByTestId('fpv-hacker-draft-unsent').isVisible(), 'FPV hacker draft shows an unsent mark');
+  assert(await page.getByTestId('fpv-hacker-draft-reset').isVisible(), 'FPV hacker draft shows a clear button');
   await page.getByTestId('button-view-console').click();
   await page.waitForSelector('[data-testid="console-view"]');
   assert(
@@ -1069,6 +1090,7 @@ async function checkFieldDraftRetention(page) {
     (await page.locator('.fpv-laptop-bezel .ws-term-form input').inputValue()) === 'quarantine edge-',
     'FPV hacker draft command stays in the terminal after returning to the field view',
   );
+  assert(await page.getByTestId('fpv-hacker-draft-unsent').isVisible(), 'FPV hacker draft keeps its unsent mark after view changes');
   await page.locator('.fpv-laptop-bezel .ws-term-form input').fill('');
 
   // Technician: bench fields, chemical selection, dose, and VFD setting.
@@ -1085,6 +1107,40 @@ async function checkFieldDraftRetention(page) {
   await page.locator('.fpv-panel input[placeholder="Mass (lb)"]').fill('1234');
   await setRangeValue(page.locator('[data-testid="fpv-vfd"]'), 64);
   await waitFieldText(page, 'P-204 VFD (64%');
+  for (const id of ['fpv-custody-unsent', 'fpv-calibration-unsent', 'fpv-chemical-unsent', 'fpv-vfd-unsent']) {
+    assert(await page.getByTestId(id).isVisible(), `FPV technician draft shows ${id}`);
+  }
+  assert(
+    (await page.getByTestId('fpv-vfd-unsent').innerText()).includes('0% · stopped'),
+    'FPV stopped pump VFD draft shows the server 0% value as live',
+  );
+  await page.getByTestId('fpv-vfd-reset').click();
+  await waitFor(
+    page,
+    'stopped pump VFD reset to server 0%',
+    () => {
+      const input = document.querySelector('[data-testid="fpv-vfd"]');
+      return Boolean(input && Number(input.value) === 0 && !document.querySelector('[data-testid="fpv-vfd-unsent"]'));
+    },
+    null,
+    8000,
+  );
+  await setRangeValue(page.locator('[data-testid="fpv-vfd"]'), 64);
+  await waitFieldText(page, 'P-204 VFD (64%');
+  await page.getByTestId('fpv-chemical-reset').click();
+  await waitFor(
+    page,
+    'chemical draft reset to live',
+    () => {
+      const select = document.querySelector('.fpv-panel select');
+      const dose = document.querySelector('.fpv-panel input[placeholder="Mass (lb)"]');
+      return Boolean(select && dose && select.value === 'hypochlorite' && dose.value === '');
+    },
+    null,
+    8000,
+  );
+  await page.locator('.fpv-panel select').selectOption('alum');
+  await page.locator('.fpv-panel input[placeholder="Mass (lb)"]').fill('1234');
 
   // Strategist: map selections and radio handset.
   await openFieldRole(page, 'Incident Commander', 'strategist');
@@ -1093,6 +1149,8 @@ async function checkFieldDraftRetention(page) {
   const bravoRadio = page.locator('.fpv-radio-card').filter({ hasText: 'High-Water Rescue Bravo' });
   await bravoRadio.getByRole('button', { name: 'GRAB THIS RADIO' }).click();
   await waitFieldText(page, 'RADIO SELECTED');
+  assert(await page.getByTestId('fpv-map-unsent').isVisible(), 'FPV strategist map selection shows an unsent mark');
+  assert(await page.getByTestId('fpv-radio-unsent').isVisible(), 'FPV strategist radio selection shows an unsent mark');
 
   // Toggle to the console view and back. The field view remounts.
   await page.getByTestId('button-view-console').click();
@@ -1111,6 +1169,7 @@ async function checkFieldDraftRetention(page) {
     (await page.locator('.fpv-radio-card.is-selected').innerText()).includes('High-Water Rescue Bravo'),
     'FPV strategist radio stays selected after switching to the console view and back',
   );
+  assert(await page.getByTestId('fpv-map-unsent').isVisible(), 'FPV strategist map draft keeps its unsent mark after view changes');
 
   // Switch roles and check the other drafts.
   await openFieldRole(page, 'Power Systems Engineer', 'engineer');
@@ -1159,6 +1218,93 @@ async function checkFieldDraftRetention(page) {
   console.log('  ok  FPV unsent field input and selections survive role and view switches');
 }
 
+async function checkFieldLayouts(page, width) {
+  await page.setViewportSize({ width, height: 900 });
+  const fieldRoles = [
+    ['Power Systems Engineer', 'engineer'],
+    ['Cybersecurity Analyst', 'hacker'],
+    ['Water Quality Technician', 'technician'],
+    ['Incident Commander', 'strategist'],
+  ];
+  for (const [label, role] of fieldRoles) {
+    await openFieldRole(page, label, role);
+    const problems = await page.evaluate(() => {
+      const issues = [];
+      const host = document.querySelector('.mission-workstation-host');
+      const card = host?.querySelector('.fpv-card');
+      if (!host || !card) return ['field view card missing'];
+      if (!card.querySelector('[data-testid="fpv-guide"]')) issues.push('field guide missing');
+      if (!(card.querySelector('[data-testid="fpv-next-step"]')?.textContent || '').trim()) {
+        issues.push('next field step missing');
+      }
+      const viewportWidth = window.innerWidth;
+      if (document.documentElement.scrollWidth > viewportWidth + 1) {
+        issues.push(`page scrollWidth ${document.documentElement.scrollWidth} > viewport ${viewportWidth}`);
+      }
+      if (host.scrollWidth > host.clientWidth + 1) {
+        issues.push(`workstation host scrollWidth ${host.scrollWidth} > ${host.clientWidth}`);
+      }
+      if (card.scrollWidth > card.clientWidth + 1) {
+        issues.push(`field card scrollWidth ${card.scrollWidth} > ${card.clientWidth}`);
+      }
+      const containers = card.querySelectorAll(
+        '.fpv-panel, .fpv-guide, .fpv-feedback, .fpv-soc-layout, .fpv-laptop-bezel',
+      );
+      for (const container of containers) {
+        if (container.scrollWidth > container.clientWidth + 1) {
+          issues.push(`${container.className.split(' ')[0]} scrollWidth ${container.scrollWidth} > ${container.clientWidth}`);
+        }
+      }
+      const cardRect = card.getBoundingClientRect();
+      const controls = [...card.querySelectorAll('button, input, select')].filter((el) => {
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      });
+      const controlName = (el) =>
+        el.getAttribute('placeholder') ||
+        el.getAttribute('aria-label') ||
+        (el.textContent || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 36) ||
+        el.tagName;
+      for (const el of controls) {
+        const rect = el.getBoundingClientRect();
+        const name = controlName(el);
+        const hasName = Boolean(
+          el.getAttribute('aria-label') ||
+            el.getAttribute('placeholder') ||
+            (el.textContent || '').trim() ||
+            (el.labels && el.labels.length),
+        );
+        if (!hasName) issues.push(`"${name}" missing accessible name`);
+        if (rect.left < -0.5 || rect.right > viewportWidth + 0.5) {
+          issues.push(`"${name}" outside viewport (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
+        }
+        if (rect.left < cardRect.left - 1 || rect.right > cardRect.right + 1) {
+          issues.push(`"${name}" outside card (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
+        }
+        if ((el.tagName === 'INPUT' || el.tagName === 'SELECT') && el.type !== 'range' && el.scrollWidth > el.clientWidth + 2) {
+          issues.push(`"${name}" content clipped (${el.scrollWidth} > ${el.clientWidth})`);
+        }
+        if (el.tagName === 'BUTTON' && rect.height < 43.5) {
+          issues.push(`button "${name}" touch height ${rect.height.toFixed(1)}px < 44px`);
+        }
+        if ((el.tagName === 'INPUT' && el.type !== 'range') || el.tagName === 'SELECT') {
+          if (rect.height < 39.5) issues.push(`"${name}" field height ${rect.height.toFixed(1)}px < 40px`);
+        }
+        if (el.classList.contains('fpv-hold-btn') && getComputedStyle(el).touchAction !== 'none') {
+          issues.push(`hold control "${name}" does not block touch scrolling`);
+        }
+      }
+      return [...new Set(issues)];
+    });
+    if (problems.length > 0) {
+      throw new Error(`fpv: ${label} layout at ${width}px has issues: ${problems.join('; ')}`);
+    }
+    console.log(`  ok  fpv: ${label} layout at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 async function runFpvExercise(browser, baseUrl) {
   console.log('\nFirst-person field view exercise');
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -1181,17 +1327,69 @@ async function runFpvExercise(browser, baseUrl) {
     await page.getByTestId('button-start-operation').click();
     await page.waitForSelector('[data-testid="field-view-engineer"] .fpv-stage');
     console.log('  ok  FPV exercise opens in first-person field view');
+    assert(await page.getByTestId('fpv-guide').isVisible(), 'FPV engineer shows a step guide');
+    assert(
+      clean(await page.getByTestId('fpv-next-step').innerText()).includes('Open utility breaker 52-EF1 and bus tie 52-BT1'),
+      'FPV guide starts with the first engineer step',
+    );
+    const soundToggle = page.getByTestId('fpv-sound-toggle');
+    assert((await soundToggle.getAttribute('aria-pressed')) === 'true', 'FPV sound is on by default');
+    await soundToggle.click();
+    assert((await soundToggle.getAttribute('aria-pressed')) === 'false', 'FPV sound toggles off');
+    assert((await page.evaluate(() => localStorage.getItem('blackout-field-sound'))) === 'off', 'FPV sound preference saves off');
+    await soundToggle.click();
+    assert((await soundToggle.getAttribute('aria-pressed')) === 'true', 'FPV sound toggles on');
+    assert((await page.evaluate(() => localStorage.getItem('blackout-field-sound'))) === 'on', 'FPV sound preference saves on');
+    console.log('  ok  FPV sound toggle works and saves its setting');
 
     await page.getByTestId('fpv-52-EF1').click();
     await page.waitForTimeout(650);
     await waitFieldText(page, 'HOLD LEVER: OPEN 52-EF1');
     console.log('  ok  quick click does not actuate a hold control');
 
-    // Engineer: hold levers, prove the DMM, tune GEN-1, and close 52-G1.
+    // Engineer: hold levers, check inline errors and parity toggles, then restore power.
     await holdFieldControl(page, 'fpv-52-EF1');
     await waitFieldText(page, '52-EF1 OPEN');
+    await waitFor(
+      page,
+      'FPV inline success feedback',
+      () => (document.querySelector('[data-testid="fpv-feedback"]')?.textContent || '').includes('Accepted'),
+      null,
+      8000,
+    );
+    await pressHeldControl(page, 'fpv-52-EF1');
+    await waitFor(
+      page,
+      'FPV inline close rejection',
+      () => (document.querySelector('[data-testid="fpv-feedback"]')?.textContent || '').includes('RELAY BLOCK'),
+      null,
+      8000,
+    );
+    await page.getByLabel('Dismiss field feedback').click();
+    await waitFor(
+      page,
+      'FPV inline feedback dismissed',
+      () => !document.querySelector('[data-testid="fpv-feedback"]'),
+      null,
+      5000,
+    );
+    console.log('  ok  FPV shows a rejected close reason inline and dismisses it');
+
+    await pressHeldControl(page, 'fpv-52-BT1');
+    await waitFieldText(page, '52-BT1 OPEN');
+    await holdFieldControl(page, 'fpv-52-BT1');
+    await waitFieldText(page, 'HOLD LEVER: OPEN 52-BT1');
     await holdFieldControl(page, 'fpv-52-BT1');
     await waitFieldText(page, '52-BT1 OPEN');
+    await waitFor(
+      page,
+      'FPV guide advances after isolation',
+      () => (document.querySelector('[data-testid="fpv-next-step"]')?.textContent || '').includes('Rack out DS-EF1 and apply LOTO'),
+      null,
+      8000,
+    );
+    console.log('  ok  FPV engineer can close and reopen the bus tie and the guide advances');
+
     await holdFieldControl(page, 'fpv-DS-EF1');
     await waitFieldText(page, 'DS-EF1 RACKED OUT');
     await holdFieldControl(page, 'fpv-LOTO');
@@ -1295,16 +1493,40 @@ async function runFpvExercise(browser, baseUrl) {
     const fieldHost = page.locator('.mission-workstation-host');
     await fieldHost.getByPlaceholder('Sample ID (e.g. GC-RW-041)').fill('GC-RW-041');
     await fieldHost.getByPlaceholder('Tamper Seal # (e.g. SEAL-8841)').fill('SEAL-8841');
-    await fieldHost.getByPlaceholder('Cond Low (µS/cm)').fill('1413');
-    await fieldHost.getByPlaceholder('Cond High (µS/cm)').fill('12880');
-    await fieldHost.getByPlaceholder('Turb Zero (NTU)').fill('0');
-    await fieldHost.getByPlaceholder('Turb Span (NTU)').fill('20');
-    await fieldHost.getByPlaceholder('pH Low Buffer').fill('4');
-    await fieldHost.getByPlaceholder('pH Mid Buffer').fill('7');
+    await fieldHost.getByPlaceholder('Cond Low (µS/cm)').fill('1400');
+    await fieldHost.getByPlaceholder('Cond High (µS/cm)').fill('12800');
+    await fieldHost.getByPlaceholder('Turb Zero (NTU)').fill('0.05');
+    await fieldHost.getByPlaceholder('Turb Span (NTU)').fill('20.2');
+    await fieldHost.getByPlaceholder('pH Low Buffer').fill('4.02');
+    await fieldHost.getByPlaceholder('pH Mid Buffer').fill('7.03');
     await holdFieldControl(page, 'fpv-log-custody');
     await waitFieldText(page, 'CUSTODY LOGGED');
     await holdFieldControl(page, 'fpv-calibrate');
     await waitFieldText(page, 'BENCH CALIBRATED');
+    assert(
+      (await page.getByTestId('fpv-calibration-unsent').count()) === 0,
+      'FPV valid calibration values inside server tolerance are not marked unsent',
+    );
+    await fieldHost.getByPlaceholder('Cond Low (µS/cm)').fill('1500');
+    await waitFor(
+      page,
+      'changed calibration draft marked unsent',
+      () => Boolean(document.querySelector('[data-testid="fpv-calibration-unsent"]')),
+      null,
+      5000,
+    );
+    await page.getByTestId('fpv-calibration-reset').click();
+    await waitFor(
+      page,
+      'calibration reset to live standards',
+      () => {
+        const input = document.querySelector('.fpv-bench-panel input[placeholder="Cond Low (µS/cm)"]');
+        return Boolean(input && input.value === '1413' && !document.querySelector('[data-testid="fpv-calibration-unsent"]'));
+      },
+      null,
+      5000,
+    );
+    console.log('  ok  FPV calibration tolerance keeps valid drafts clean and resets to live standards');
     await holdFieldControl(page, 'fpv-analyze-raw');
     await waitFieldText(page, 'RAW SAMPLE ANALYZED');
     await page.locator('.fpv-panel select').selectOption('hypochlorite');
@@ -1322,7 +1544,12 @@ async function runFpvExercise(browser, baseUrl) {
     await holdFieldControl(page, 'fpv-XV-305');
     await waitFieldText(page, 'XV-305 OPEN');
     await waitFieldText(page, 'POTABLE WATER CERTIFIED & ONLINE');
-    console.log('  ok  FPV technician restored potable water with hold controls');
+    await holdFieldControl(page, 'fpv-XV-305');
+    await waitFieldText(page, 'HOLD WHEEL: OPEN XV-305');
+    await holdFieldControl(page, 'fpv-XV-305');
+    await waitFieldText(page, 'XV-305 OPEN');
+    await waitFieldText(page, 'POTABLE WATER CERTIFIED & ONLINE');
+    console.log('  ok  FPV technician restored potable water with hold controls and can close and reopen XV-305');
 
     // Incident Commander: plot the route, use the radios, and stamp the census.
     await openFieldRole(page, 'Incident Commander', 'strategist');
@@ -1374,74 +1601,41 @@ async function runFpvExercise(browser, baseUrl) {
     const fpvOverall = checkAarShape(fpvAar, ['FPV-TEST'], 'fpv');
     console.log(`  ok  FPV strategist completed the exercise: ${fpvOverall}`);
 
-    // Check every field view at the narrow 681px layout.
-    await page.setViewportSize({ width: 681, height: 900 });
-    const fieldRoles = [
-      ['Power Systems Engineer', 'engineer'],
-      ['Cybersecurity Analyst', 'hacker'],
-      ['Water Quality Technician', 'technician'],
-      ['Incident Commander', 'strategist'],
-    ];
-    for (const [label, role] of fieldRoles) {
-      await openFieldRole(page, label, role);
-      const problems = await page.evaluate(() => {
-        const issues = [];
-        const host = document.querySelector('.mission-workstation-host');
-        const card = host?.querySelector('.fpv-card');
-        if (!host || !card) return ['field view card missing'];
-        const viewportWidth = window.innerWidth;
-        if (document.documentElement.scrollWidth > viewportWidth + 1) {
-          issues.push(`page scrollWidth ${document.documentElement.scrollWidth} > viewport ${viewportWidth}`);
-        }
-        if (host.scrollWidth > host.clientWidth + 1) {
-          issues.push(`workstation host scrollWidth ${host.scrollWidth} > ${host.clientWidth}`);
-        }
-        if (card.scrollWidth > card.clientWidth + 1) {
-          issues.push(`field card scrollWidth ${card.scrollWidth} > ${card.clientWidth}`);
-        }
-        for (const panel of card.querySelectorAll('.fpv-panel')) {
-          if (panel.scrollWidth > panel.clientWidth + 1) {
-            issues.push(`field panel scrollWidth ${panel.scrollWidth} > ${panel.clientWidth}`);
-          }
-        }
-        const cardRect = card.getBoundingClientRect();
-        const controls = [...card.querySelectorAll('button, input, select')].filter((el) => {
-          const style = getComputedStyle(el);
-          const rect = el.getBoundingClientRect();
-          return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
-        });
-        const controlName = (el) =>
-          el.getAttribute('placeholder') ||
-          el.getAttribute('aria-label') ||
-          (el.textContent || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 36) ||
-          el.tagName;
-        for (const el of controls) {
-          const rect = el.getBoundingClientRect();
-          const name = controlName(el);
-          if (rect.left < -0.5 || rect.right > viewportWidth + 0.5) {
-            issues.push(`"${name}" outside viewport (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
-          }
-          if (rect.left < cardRect.left - 1 || rect.right > cardRect.right + 1) {
-            issues.push(`"${name}" outside card (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
-          }
-          if ((el.tagName === 'INPUT' || el.tagName === 'SELECT') && el.type !== 'range' && el.scrollWidth > el.clientWidth + 2) {
-            issues.push(`"${name}" content clipped (${el.scrollWidth} > ${el.clientWidth})`);
-          }
-        }
-        return [...new Set(issues)];
-      });
-      if (problems.length > 0) {
-        throw new Error(`fpv: ${label} layout at 681px has issues: ${problems.join('; ')}`);
-      }
-      console.log(`  ok  fpv: ${label} layout at 681px`);
-    }
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // Check every field view at the narrow 681px and phone 390px layouts.
+    await checkFieldLayouts(page, 681);
+    await checkFieldLayouts(page, 390);
 
     await page.getByTestId('button-save-leave').click();
     await waitForSavedList(page, 'FPV exercise saved on menu');
     const savedRow = page.locator('.saved-exercise-row').first();
     const savedId = await savedRow.getAttribute('data-testid');
     const roomCode = savedId.replace('saved-exercise-', '');
+    await page.getByTestId(`button-resume-exercise-${roomCode}`).click();
+    await page.waitForSelector('[data-testid="field-view-engineer"] .fpv-stage');
+    await waitFor(
+      page,
+      'field drafts restored after resume',
+      () => {
+        const governor = document.querySelector('[data-testid="fpv-governor"]');
+        const avr = document.querySelector('[data-testid="fpv-avr"]');
+        return Boolean(governor && avr && Number(governor.value) === 59.98 && Number(avr.value) === 1);
+      },
+      null,
+      15000,
+    );
+    const restoredDrafts = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((item) => item.startsWith('blackout-field-drafts:'));
+      return key ? JSON.parse(localStorage.getItem(key) || 'null') : null;
+    });
+    assert(restoredDrafts?.technician?.sampleId === 'GC-RW-041', 'FPV technician draft persists after save and resume');
+    assert(restoredDrafts?.technician?.pumpIndex === 72, 'FPV VFD draft persists after save and resume');
+    assert(
+      restoredDrafts?.strategist?.medicalCount === '18' && restoredDrafts?.strategist?.shelterCount === '49',
+      'FPV strategist census draft persists after save and resume',
+    );
+    console.log('  ok  FPV unsent drafts persist after save and resume');
+    await page.getByTestId('button-save-leave').click();
+    await waitForSavedList(page, 'FPV exercise saved again after resume');
     await page.getByTestId(`button-discard-exercise-${roomCode}`).click();
     await waitFor(
       page,
@@ -1452,7 +1646,7 @@ async function runFpvExercise(browser, baseUrl) {
     );
     const fpvStatus = await (await fetch(`${baseUrl}/api/operation/status`)).json();
     assert(fpvStatus.activeSimulationTimers === 0, `FPV discard leaves ${fpvStatus.activeSimulationTimers} active timers`);
-    console.log('  ok  FPV exercise saved and discarded cleanly');
+    console.log('  ok  FPV exercise saved, resumed, and discarded cleanly');
     assert(errors.length === 0, `fpv browser logged no console or page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
     return fpvAar;
   } finally {

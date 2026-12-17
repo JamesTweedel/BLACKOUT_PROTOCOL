@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   HackerWorkstation,
   EngineerWorkstation,
@@ -7,7 +7,15 @@ import {
   ControllerWorkstation,
 } from './SpecialistWorkstations';
 import FirstPersonView from './FirstPersonView';
-import { createFieldDrafts, type FieldDrafts } from './workstation-shared';
+import {
+  fieldDraftStorageKey,
+  readFieldDrafts,
+  writeFieldDrafts,
+  type FieldCommandFeedback,
+  type FieldDrafts,
+  type SimCommandResult,
+} from './workstation-shared';
+import { readFieldSoundPreference, writeFieldSoundPreference } from './field-audio';
 import {
   Activity,
   AlertTriangle,
@@ -41,7 +49,7 @@ type MissionScreenProps = {
     targetId: string,
     operation: string,
     params?: Record<string, unknown>,
-  ) => void;
+  ) => Promise<SimCommandResult> | void;
   onControllerInject?: (payload: Record<string, unknown>) => void;
   onLeave: () => void;
 };
@@ -218,7 +226,70 @@ export default function MissionScreen({
   const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
   const [multiActiveRole, setMultiActiveRole] = useState<LobbyRoleId | null>(null);
   const [viewMode, setViewMode] = useState<'field' | 'console'>('field');
-  const [fieldDrafts, setFieldDrafts] = useState<FieldDrafts>(createFieldDrafts);
+  const draftStorageKey = fieldDraftStorageKey(roomCode, playerName);
+  const [fieldDrafts, setFieldDrafts] = useState<FieldDrafts>(() => readFieldDrafts(draftStorageKey));
+  const [fieldSoundEnabled, setFieldSoundEnabled] = useState(readFieldSoundPreference);
+  const [commandFeedback, setCommandFeedback] = useState<FieldCommandFeedback | null>(null);
+  const feedbackIdRef = useRef(0);
+
+  useEffect(() => {
+    writeFieldDrafts(draftStorageKey, fieldDrafts);
+  }, [draftStorageKey, fieldDrafts]);
+
+  const toggleFieldSound = () => {
+    setFieldSoundEnabled((current) => {
+      const next = !current;
+      writeFieldSoundPreference(next);
+      return next;
+    });
+  };
+
+  const handleFieldCommand = (
+    workstation: RoleId,
+    targetId: string,
+    operation: string,
+    params?: Record<string, unknown>,
+  ): Promise<SimCommandResult> => {
+    const id = ++feedbackIdRef.current;
+    const label = `${operation.replace(/_/g, ' ').toLowerCase()} · ${targetId}`;
+    setCommandFeedback({
+      id,
+      role: workstation,
+      targetId,
+      operation,
+      status: 'pending',
+      message: `Sending ${label}...`,
+    });
+    let pending: Promise<SimCommandResult | void>;
+    try {
+      pending = Promise.resolve(onSimCommand(workstation, targetId, operation, params));
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    return pending
+      .then((result) => {
+        const ok =
+          !result || typeof result !== 'object' || !('ok' in result)
+            ? true
+            : Boolean((result as SimCommandResult).ok);
+        const error =
+          result && typeof result === 'object' && 'error' in result
+            ? (result as SimCommandResult).error
+            : '';
+        const message = ok ? `Accepted · ${label}` : error || 'Operation rejected.';
+        setCommandFeedback((current) =>
+          current?.id === id ? { ...current, status: ok ? 'ok' : 'error', message } : current,
+        );
+        return { ok, error: ok ? undefined : message };
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : 'Unable to complete request.';
+        setCommandFeedback((current) =>
+          current?.id === id ? { ...current, status: 'error', message } : current,
+        );
+        return { ok: false, error: message };
+      });
+  };
   const specialistRoles: LobbyRoleId[] = ['hacker', 'engineer', 'technician', 'strategist'];
   const assignedRoleIds = new Set(players.map((player) => player.roleId).filter(Boolean));
   const multiplayerRoles: LobbyRoleId[] =
@@ -395,9 +466,13 @@ export default function MissionScreen({
                 crisis={crisis}
                 simulation={simulation}
                 disabled={disabled}
-                onSimCommand={onSimCommand}
+                onSimCommand={handleFieldCommand}
                 drafts={fieldDrafts}
                 onDraftsChange={setFieldDrafts}
+                soundEnabled={fieldSoundEnabled}
+                onToggleSound={toggleFieldSound}
+                commandFeedback={commandFeedback?.role === activeRole ? commandFeedback : null}
+                onDismissFeedback={() => setCommandFeedback(null)}
               />
             ) : (
               <div className="mission-console-view" data-testid="console-view">

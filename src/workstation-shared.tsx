@@ -1,11 +1,22 @@
 export type RoleId = 'hacker' | 'engineer' | 'strategist' | 'technician';
 
+export type SimCommandResult = { ok: boolean; error?: string };
+
+export type FieldCommandFeedback = {
+  id: number;
+  role: RoleId;
+  targetId: string;
+  operation: string;
+  status: 'pending' | 'ok' | 'error';
+  message: string;
+};
+
 export type CommandHandler = (
   workstation: RoleId,
   targetId: string,
   operation: string,
   params?: Record<string, unknown>,
-) => void;
+) => void | Promise<SimCommandResult | unknown>;
 
 export type WorkstationProps = {
   crisis: any;
@@ -71,6 +82,79 @@ export function createFieldDrafts(): FieldDrafts {
     },
     hacker: { cliInput: '' },
   };
+}
+
+const FIELD_DRAFT_STORAGE_PREFIX = 'blackout-field-drafts:';
+
+export function fieldDraftStorageKey(roomCode: string, playerName: string): string {
+  return `${FIELD_DRAFT_STORAGE_PREFIX}${roomCode.trim().toUpperCase()}:${playerName.trim()}`;
+}
+
+export function readFieldDrafts(key: string): FieldDrafts {
+  const base = createFieldDrafts();
+  try {
+    if (typeof localStorage === 'undefined') return base;
+    const raw = localStorage.getItem(key);
+    if (!raw) return base;
+    const data = JSON.parse(raw) as Partial<FieldDrafts>;
+    const textValue = (value: unknown, fallback: string) =>
+      typeof value === 'string' ? value.slice(0, 200) : fallback;
+    const numberOrNull = (value: unknown) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const engineer = data.engineer ?? base.engineer;
+    const technician = data.technician ?? base.technician;
+    const strategist = data.strategist ?? base.strategist;
+    const hacker = data.hacker ?? base.hacker;
+    return {
+      engineer: {
+        governorHz: numberOrNull(engineer.governorHz),
+        avrPu: numberOrNull(engineer.avrPu),
+      },
+      technician: {
+        sampleId: textValue(technician.sampleId, base.technician.sampleId),
+        sealNumber: textValue(technician.sealNumber, base.technician.sealNumber),
+        condLow: textValue(technician.condLow, base.technician.condLow),
+        condHigh: textValue(technician.condHigh, base.technician.condHigh),
+        turbZero: textValue(technician.turbZero, base.technician.turbZero),
+        turbSpan: textValue(technician.turbSpan, base.technician.turbSpan),
+        ph4: textValue(technician.ph4, base.technician.ph4),
+        ph7: textValue(technician.ph7, base.technician.ph7),
+        pumpIndex: numberOrNull(technician.pumpIndex),
+        doseLbs: textValue(technician.doseLbs, base.technician.doseLbs),
+        chemical: technician.chemical === 'alum' ? 'alum' : 'hypochlorite',
+      },
+      strategist: {
+        selectedRoute:
+          strategist.selectedRoute === 'NORTH_RIDGE' || strategist.selectedRoute === 'SOUTH_UNDERPASS'
+            ? strategist.selectedRoute
+            : '',
+        selectedUnit: strategist.selectedUnit === 'UNIT-BRAVO' ? 'UNIT-BRAVO' : 'UNIT-ALPHA',
+        selectedFacility:
+          strategist.selectedFacility === 'DIALYSIS_CLINIC' ||
+          strategist.selectedFacility === 'CARE_HOME' ||
+          strategist.selectedFacility === 'RESIDENTIAL_ZONE'
+            ? strategist.selectedFacility
+            : '',
+        medicalCount: textValue(strategist.medicalCount, base.strategist.medicalCount),
+        careCount: textValue(strategist.careCount, base.strategist.careCount),
+        shelterCount: textValue(strategist.shelterCount, base.strategist.shelterCount),
+      },
+      hacker: {
+        cliInput: textValue(hacker.cliInput, base.hacker.cliInput),
+      },
+    };
+  } catch {
+    return base;
+  }
+}
+
+export function writeFieldDrafts(key: string, drafts: FieldDrafts): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(key, JSON.stringify(drafts));
+  } catch {
+    // Local storage may be unavailable or full.
+  }
 }
 
 export type ReadoutItem = {

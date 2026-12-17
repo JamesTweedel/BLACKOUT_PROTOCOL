@@ -188,10 +188,48 @@
 
 .mission-workspace {
   display: grid;
-  grid-template-columns: 1.35fr 0.85fr;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
   gap: 20px;
   margin-top: 20px;
   align-items: start;
+}
+
+.mission-workstation-host {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .mission-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .mission-inner {
+    padding: 16px 16px 28px;
+  }
+
+  .mission-masthead {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .mission-heading {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .mission-heading h1 {
+    font-size: 1.45rem;
+  }
+
+  .mission-identity-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mission-phase-stamp {
+    white-space: normal;
+  }
 }
 
 .mission-board-panel,
