@@ -157,6 +157,15 @@ export function writeFieldDrafts(key: string, drafts: FieldDrafts): void {
   }
 }
 
+export function clearFieldDrafts(key: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(key);
+  } catch {
+    // Local storage may be unavailable.
+  }
+}
+
 export type ReadoutItem = {
   label: string;
   value: string;

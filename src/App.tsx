@@ -8,6 +8,7 @@ import {
   Signal, Users, X, Zap,
 } from 'lucide-react';
 import MissionScreen from './MissionScreen';
+import { clearFieldDrafts, fieldDraftStorageKey } from './workstation-shared';
 import { ClassroomNetworkGraphic, GridMapImage, ScenarioImage } from './graphics';
 import type {
   OperationConfig,
@@ -474,6 +475,7 @@ function GameProvider({ children }: { children: ReactNode }) {
           reject(new Error(ack?.error || 'Saved exercise could not be discarded.'));
           return;
         }
+        clearFieldDrafts(fieldDraftStorageKey(entry.roomCode, entry.playerName));
         const session = readSession();
         if (session && session.roomCode === entry.roomCode && session.playerId === entry.playerId) {
           clearSession();

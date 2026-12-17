@@ -1644,6 +1644,13 @@ async function runFpvExercise(browser, baseUrl) {
       null,
       10000,
     );
+    const leftoverDraftKeys = await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith('blackout-field-drafts:')),
+    );
+    assert(
+      leftoverDraftKeys.length === 0,
+      `FPV discard clears stored field drafts${leftoverDraftKeys.length ? `: ${leftoverDraftKeys.join(', ')}` : ''}`,
+    );
     const fpvStatus = await (await fetch(`${baseUrl}/api/operation/status`)).json();
     assert(fpvStatus.activeSimulationTimers === 0, `FPV discard leaves ${fpvStatus.activeSimulationTimers} active timers`);
     console.log('  ok  FPV exercise saved, resumed, and discarded cleanly');

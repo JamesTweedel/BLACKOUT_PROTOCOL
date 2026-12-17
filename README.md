@@ -259,7 +259,8 @@ the first-person field view. It checks console switching, hold controls for
 all four field roles, the field step guide, inline command feedback, breaker and
 valve toggles, unsent draft marks with reset-to-live, the field sound toggle,
 retention of unsent field input across role and view switches and across save
-and resume, workstation layout at 1280 px, 681 px, and phone width of 390 px,
+and resume, draft cleanup when a saved exercise is discarded, workstation
+layout at 1280 px, 681 px, and phone width of 390 px,
 restored systems, matching after-action reports on both clients, and save and
 resume for a solo exercise and for a player who leaves a two-player exercise. It does not need the smoke
 test server on port 3001. Run `node scripts/browser-test.mjs` directly after a
