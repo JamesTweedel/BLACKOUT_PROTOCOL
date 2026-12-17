@@ -540,7 +540,7 @@ export function EngineerWorkstation({
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {(['A', 'B', 'C'] as const).map((ph) => {
               const v = power.phaseReadingsVac[ph];
               return (

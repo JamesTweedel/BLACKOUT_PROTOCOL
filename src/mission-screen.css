@@ -931,6 +931,13 @@ button.mission-cell:disabled {
   font-size: 0.78rem;
 }
 
+.ws-operation-step input:not([type="range"]),
+.ws-operation-step select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .ws-primary-action,
 .ws-secondary-action,
 .ws-route-choice button {
