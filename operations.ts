@@ -1127,6 +1127,16 @@ function removePlayerFromSocketIndex(socketId: string): void {
   socketIndex.delete(socketId);
 }
 
+function reassignHostIfNeeded(room: RoomState, removedPlayerId: string): void {
+  if (room.hostPlayerId === removedPlayerId || !room.players.some((player) => player.isHost)) {
+    const nextHost = room.players.find((player) => player.connected) ?? room.players[0];
+    room.hostPlayerId = nextHost.id;
+    room.players.forEach((player) => {
+      player.isHost = player.id === nextHost.id;
+    });
+  }
+}
+
 function leaveRoom(io: SocketServer, roomCode: string, playerId: string): PublicRoomState | null {
   const room = rooms.get(roomCode);
   if (!room) return null;
@@ -1166,13 +1176,7 @@ function leaveRoom(io: SocketServer, roomCode: string, playerId: string): Public
     return null;
   }
 
-  if (room.hostPlayerId === playerId || !room.players.some((player) => player.isHost)) {
-    const nextHost = room.players.find((player) => player.connected) ?? room.players[0];
-    room.hostPlayerId = nextHost.id;
-    room.players.forEach((player) => {
-      player.isHost = player.id === nextHost.id;
-    });
-  }
+  reassignHostIfNeeded(room, playerId);
 
   emitRoom(io, room);
   return toPublicRoom(room);
@@ -1209,6 +1213,8 @@ export function registerOperationHandlers(
         leaveRoom(io, current.roomCode, current.playerId);
       }
       if (player.socketId && player.socketId !== socket.id) {
+        const previousSocket = io.sockets.sockets.get(player.socketId);
+        if (previousSocket) void previousSocket.leave(room.roomCode);
         removePlayerFromSocketIndex(player.socketId);
       }
       player.socketId = socket.id;
@@ -1673,12 +1679,6 @@ export function registerOperationHandlers(
         return;
       }
 
-      if (!room.mission) {
-        leaveRoom(io, room.roomCode, playerId);
-        respond(ack, { ok: true });
-        return;
-      }
-
       if (player.socketId) {
         const playerSocket = io.sockets.sockets.get(player.socketId);
         if (playerSocket) void playerSocket.leave(room.roomCode);
@@ -1695,19 +1695,15 @@ export function registerOperationHandlers(
         return;
       }
 
-      if (room.hostPlayerId === playerId || !room.players.some((member) => member.isHost)) {
-        const nextHost = room.players.find((member) => member.connected) ?? room.players[0];
-        room.hostPlayerId = nextHost.id;
-        room.players.forEach((member) => {
-          member.isHost = member.id === nextHost.id;
-        });
+      reassignHostIfNeeded(room, playerId);
+      if (room.mission) {
+        const anyConnected = room.players.some((member) => member.connected);
+        if (!anyConnected || room.mission.phase === "complete") {
+          room.mission.simulation.paused = true;
+          stopRoomSimulationLoop(room.roomCode);
+        }
+        persistRoom(room);
       }
-      const anyConnected = room.players.some((member) => member.connected);
-      if (!anyConnected || room.mission.phase === "complete") {
-        room.mission.simulation.paused = true;
-        stopRoomSimulationLoop(room.roomCode);
-      }
-      persistRoom(room);
       emitRoom(io, room);
       respond(ack, { ok: true, room: toPublicRoom(room) });
     });

@@ -182,7 +182,6 @@ function readSession(): StoredSession | null {
 }
 
 const SAVED_ROLE_IDS: Array<OperationRole['id']> = ['hacker', 'engineer', 'technician', 'strategist', 'controller'];
-const SAVED_SCENARIO_IDS: ScenarioId[] = ['gulf_coast_cascade', 'substation_intrusion', 'chemical_spill_blackout'];
 
 function sanitizeSavedExercise(raw: unknown): SavedExercise | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -193,7 +192,7 @@ function sanitizeSavedExercise(raw: unknown): SavedExercise | null {
   const reconnectToken = text('reconnectToken').slice(0, 128);
   const scenarioId = text('scenarioId') as ScenarioId;
   const mode = value.mode === 'solo' || value.mode === 'multiplayer' ? value.mode : null;
-  if (!roomCode || !playerId || !reconnectToken || !mode || !SAVED_SCENARIO_IDS.includes(scenarioId)) return null;
+  if (!roomCode || !playerId || !reconnectToken || !mode || !scenarioId) return null;
   const seconds = (key: string) => (Number.isFinite(Number(value[key])) ? Math.max(0, Math.floor(Number(value[key]))) : 0);
   return {
     roomCode,
@@ -208,6 +207,10 @@ function sanitizeSavedExercise(raw: unknown): SavedExercise | null {
     roleId: SAVED_ROLE_IDS.includes(value.roleId as OperationRole['id']) ? (value.roleId as OperationRole['id']) : null,
     savedAt: seconds('savedAt'),
   };
+}
+
+function withoutSavedExercise(list: SavedExercise[], roomCode: string, playerId: string): SavedExercise[] {
+  return list.filter((item) => !(item.roomCode === roomCode && item.playerId === playerId));
 }
 
 function mergeSavedExercises(lists: SavedExercise[][]): SavedExercise[] {
@@ -305,12 +308,17 @@ function GameProvider({ children }: { children: ReactNode }) {
   activeRoomRef.current = room;
   connectedRef.current = connected;
   locationRef.current = location;
-  savedExercisesRef.current = savedExercises;
 
   const updateSavedExercises = useCallback((next: SavedExercise[]) => {
     const normalized = writeSavedExercises(next);
     savedExercisesRef.current = normalized;
     setSavedExercises(normalized);
+  }, []);
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem(SESSION_KEY);
+    setRoom(null);
+    setPlayerId('');
   }, []);
 
   const recordSavedExercise = useCallback((roomState: RoomState, session: StoredSession) => {
@@ -355,14 +363,8 @@ function GameProvider({ children }: { children: ReactNode }) {
         if (ack?.ok) applySession(ack);
         else {
           setError(ack?.error || 'Reconnection could not be completed.');
-          localStorage.removeItem(SESSION_KEY);
-          setRoom(null);
-          setPlayerId('');
-          updateSavedExercises(
-            savedExercisesRef.current.filter(
-              (entry) => !(entry.roomCode === session.roomCode && entry.playerId === session.playerId),
-            ),
-          );
+          clearSession();
+          updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, session.roomCode, session.playerId));
         }
         setRestoringSession(false);
       });
@@ -386,7 +388,7 @@ function GameProvider({ children }: { children: ReactNode }) {
       client.off('room_update', onRoomUpdate);
       client.disconnect();
     };
-  }, [applySession, recordSavedExercise, updateSavedExercises]);
+  }, [applySession, clearSession, recordSavedExercise, updateSavedExercises]);
 
   const setupRoom = useCallback((event: 'create_room' | 'join_room' | 'join_solo', payload: Record<string, unknown>) => {
     return new Promise<RoomState>((resolve, reject) => {
@@ -466,28 +468,20 @@ function GameProvider({ children }: { children: ReactNode }) {
         roomCode: entry.roomCode,
         playerId: entry.playerId,
         reconnectToken: entry.reconnectToken,
-      }, (ack: { ok: true; room?: RoomState } | { ok: false; error: string }) => {
-        const removeEntry = () => updateSavedExercises(
-          savedExercisesRef.current.filter(
-            (item) => !(item.roomCode === entry.roomCode && item.playerId === entry.playerId),
-          ),
-        );
+      }, (ack: { ok: true } | { ok: false; error: string }) => {
+        updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, entry.roomCode, entry.playerId));
         if (!ack?.ok) {
-          removeEntry();
           reject(new Error(ack?.error || 'Saved exercise could not be discarded.'));
           return;
         }
-        removeEntry();
         const session = readSession();
         if (session && session.roomCode === entry.roomCode && session.playerId === entry.playerId) {
-          localStorage.removeItem(SESSION_KEY);
-          setRoom(null);
-          setPlayerId('');
+          clearSession();
         }
         resolve();
       });
     });
-  }, [socket, updateSavedExercises]);
+  }, [socket, clearSession, updateSavedExercises]);
 
   const resumeExercise = useCallback((entry: SavedExercise) => {
     return new Promise<RoomState>((resolve, reject) => {
@@ -495,17 +489,18 @@ function GameProvider({ children }: { children: ReactNode }) {
         reject(new Error('Connection unavailable. Reconnect to command before continuing.'));
         return;
       }
+      const currentRoom = activeRoomRef.current;
+      const currentSession = readSession();
+      if (currentRoom?.mission && currentRoom.roomCode !== entry.roomCode && currentSession?.roomCode === currentRoom.roomCode) {
+        recordSavedExercise(currentRoom, currentSession);
+      }
       socket.emit('reconnect_player', {
         roomCode: entry.roomCode,
         playerId: entry.playerId,
         reconnectToken: entry.reconnectToken,
       }, (ack: SetupAck) => {
         if (!ack?.ok) {
-          updateSavedExercises(
-            savedExercisesRef.current.filter(
-              (item) => !(item.roomCode === entry.roomCode && item.playerId === entry.playerId),
-            ),
-          );
+          updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, entry.roomCode, entry.playerId));
           reject(new Error(ack?.error || 'Saved exercise could not be resumed.'));
           return;
         }
@@ -526,12 +521,6 @@ function GameProvider({ children }: { children: ReactNode }) {
       });
     });
   }, [socket, setLocation, recordSavedExercise, updateSavedExercises]);
-
-  const clearSession = useCallback(() => {
-    localStorage.removeItem(SESSION_KEY);
-    setRoom(null);
-    setPlayerId('');
-  }, []);
 
   const value = useMemo<GameContextValue>(() => ({
     socket, connected, room, playerId, config, configLoading, configError, health, healthLoading, healthError, restoringSession,
