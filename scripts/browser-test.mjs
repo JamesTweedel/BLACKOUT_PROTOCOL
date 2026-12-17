@@ -5,6 +5,7 @@
 // Setup (once): npx playwright install chromium
 // Run: npm run test:browser   (rebuilds the desktop bundles, then runs this file)
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -664,6 +665,23 @@ async function checkWorkstationLayout(page, width, roles, label) {
   await page.setViewportSize({ width: 1280, height: 900 });
 }
 
+async function waitForSavedList(page, label) {
+  await waitFor(
+    page,
+    label,
+    () => Boolean(document.querySelector('[data-testid="saved-exercises"] .saved-exercise-row')),
+    null,
+    15000,
+  );
+}
+
+async function missionClockSeconds(page) {
+  return page.evaluate(() => {
+    const match = (document.querySelector('.mission-phase-stamp')?.textContent || '').match(/WINDOW\s+(\d{2}):(\d{2})/);
+    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+  });
+}
+
 async function runSoloExercise(browser, baseUrl) {
   console.log('\nSolo exercise');
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -697,6 +715,64 @@ async function runSoloExercise(browser, baseUrl) {
     assert(tabs.length === 5 && tabs.includes('Exercise Controller'), 'solo console switcher shows four specialists and controller');
 
     await completeEngineer(page);
+
+    const clockBeforeLeave = await missionClockSeconds(page);
+    assert(clockBeforeLeave !== null, 'solo mission clock is visible before save and leave');
+    await page.getByTestId('button-save-leave').click();
+    await waitForSavedList(page, 'saved solo exercise listed on the main menu');
+    const savedSoloText = clean(await page.locator('.saved-exercise-row').first().innerText()).toLowerCase();
+    assert(savedSoloText.includes('gulf coast cascade failure'), `saved solo card names the scenario (${savedSoloText.slice(0, 80)})`);
+    assert(savedSoloText.includes('in progress'), 'saved solo card shows the exercise is in progress');
+    const s1CardId = await page.locator('.saved-exercise-row').first().getAttribute('data-testid');
+    const s1RoomCode = s1CardId.replace('saved-exercise-', '');
+    console.log('  ok  solo exercise saved and listed on the main menu');
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForSavedList(page, 'saved solo exercise listed after page reload');
+    await page.waitForTimeout(2200);
+
+    // Open a second solo exercise, then go back to the menu while it is still
+    // active. Resuming the first exercise must detach, save, and pause the second.
+    await page.getByTestId('button-start-solo').click();
+    await page.getByTestId('input-callsign-solo').fill('SOLO-SECOND');
+    await page.getByTestId('button-confirm-solo').click();
+    await page.waitForSelector('[data-testid="button-start-operation"]');
+    await page.getByTestId('button-start-operation').click();
+    await page.waitForSelector('.mission-shell');
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => window.history.back());
+    await waitFor(
+      page,
+      'home shows two saved exercises',
+      () => document.querySelectorAll('[data-testid="saved-exercises"] .saved-exercise-row').length === 2,
+      null,
+      15000,
+    );
+    const savedCardIds = await page.locator('.saved-exercise-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')));
+    const s2CardId = savedCardIds.find((id) => id && id !== `saved-exercise-${s1RoomCode}`);
+    const s2RoomCode = s2CardId.replace('saved-exercise-', '');
+    assert(Boolean(s2RoomCode) && s2RoomCode !== s1RoomCode, `second solo exercise saved as channel ${s2RoomCode}`);
+
+    await page.getByTestId(`button-resume-exercise-${s1RoomCode}`).click();
+    await page.waitForSelector('.mission-shell');
+    await waitFor(
+      page,
+      'engineer state restored after resume',
+      () => (document.querySelector('.ws-engineer .ws-complete')?.textContent || '').includes('MICROGRID ENERGIZED'),
+      null,
+      10000,
+    );
+    await page.waitForTimeout(300);
+    const switchStatus = await (await fetch(`${baseUrl}/api/operation/status`)).json();
+    assert(switchStatus.activeSimulationTimers === 1, `switching exercises stopped the old room timer (${switchStatus.activeSimulationTimers} timer active)`);
+    const clockAfterResume = await missionClockSeconds(page);
+    assert(
+      clockAfterResume !== null && clockAfterResume >= clockBeforeLeave - 1,
+      `solo clock stayed paused while away (before ${clockBeforeLeave}s, after ${clockAfterResume}s)`,
+    );
+    assert(errors.length === 0, `solo browser logged no errors after resume${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+    console.log('  ok  resumed first solo exercise and left the second saved and paused');
+
     await completeHacker(page);
     await completeTechnician(page);
     await completeStrategist(page);
@@ -720,6 +796,48 @@ async function runSoloExercise(browser, baseUrl) {
     for (const width of [1280, 681]) {
       await checkWorkstationLayout(page, width, allConsoleRoles, 'solo');
     }
+    await page.getByTestId('button-save-leave').click();
+    await waitForSavedList(page, 'completed solo exercise listed on the main menu');
+    const completedSoloText = clean(await page.getByTestId(`saved-exercise-${s1RoomCode}`).innerText()).toLowerCase();
+    assert(completedSoloText.includes('complete') && completedSoloText.includes('aar ready'), 'saved solo card shows the completed after-action report is ready');
+
+    await page.getByTestId(`button-discard-exercise-${s2RoomCode}`).click();
+    await waitFor(
+      page,
+      'discarded second exercise removed from menu',
+      (id) => !document.querySelector(`[data-testid="${id}"]`),
+      `saved-exercise-${s2RoomCode}`,
+      10000,
+    );
+    assert((await page.getByTestId(`saved-exercise-${s1RoomCode}`).count()) === 1, 'discarding one saved exercise keeps the other');
+    console.log('  ok  discarded the second saved solo exercise');
+
+    await page.getByTestId(`button-resume-exercise-${s1RoomCode}`).click();
+    await page.waitForSelector('.mission-shell');
+    await waitFor(
+      page,
+      'solo after-action report restored',
+      () => Boolean(document.querySelector('[data-testid="after-action-report"]')),
+      null,
+      15000,
+    );
+    const resumedAar = await readAar(page);
+    assert(resumedAar?.text === aar.text, 'resumed completed solo exercise shows the same after-action report');
+    console.log('  ok  completed solo exercise resumed with the same AAR');
+
+    await page.getByTestId('button-save-leave').click();
+    await waitForSavedList(page, 'completed solo exercise listed again before discard');
+    await page.getByTestId(`button-discard-exercise-${s1RoomCode}`).click();
+    await waitFor(
+      page,
+      'last saved exercise removed from menu',
+      () => !document.querySelector('[data-testid="saved-exercises"]'),
+      null,
+      10000,
+    );
+    const discardStatus = await (await fetch(`${baseUrl}/api/operation/status`)).json();
+    assert(discardStatus.activeSimulationTimers === 0, 'no simulation timers remain after discarding saved exercises');
+    console.log('  ok  discarded the last saved solo exercise');
     assert(errors.length === 0, `solo browser logged no console or page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
     return aar;
   } finally {
@@ -817,16 +935,28 @@ async function runMultiplayerExercise(browser, baseUrl) {
 
     await completeEngineer(host.page);
     await completeHacker(guest.page);
+
+    await guest.page.getByTestId('button-save-leave').click();
+    await waitForSavedList(guest.page, 'guest saved multiplayer exercise listed on the main menu');
+    const guestSavedText = clean(await guest.page.locator('.saved-exercise-row').first().innerText()).toLowerCase();
+    assert(guestSavedText.includes('multiplayer') && guestSavedText.includes('in progress'), 'guest saved card shows the multiplayer exercise is in progress');
+    console.log('  ok  guest saved and left while the host kept working');
+
     await completeTechnician(host.page);
     await completeStrategist(host.page);
 
+    await guest.page.locator('.saved-exercise-row .primary-button').first().click();
+    await guest.page.waitForSelector('.mission-shell');
     await waitFor(
       guest.page,
-      'guest after-action report',
+      'guest after-action report after resume',
       () => Boolean(document.querySelector('[data-testid="after-action-report"]')),
       null,
       15000,
     );
+    const resumedGuestTabs = await roleTabLabels(guest.page);
+    assert(JSON.stringify(resumedGuestTabs) === JSON.stringify(guestTabs), 'guest keeps the same console tabs after resume');
+    console.log('  ok  guest resumed the saved multiplayer exercise');
     const hostAar = await readAar(host.page);
     const guestAar = await readAar(guest.page);
     const hostOverall = checkAarShape(hostAar, ['Host-One', 'Join-Two'], 'multiplayer host');
@@ -866,18 +996,20 @@ async function startServer() {
     throw new Error('Built UI or server bundle is missing. Run npm run build:desktop first.');
   }
   const opsModule = require(opsBundle);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-browser-data-'));
   const instance = createDesktopServer({
     distDir,
     opsModule,
     opsError: null,
     lanEnabled: false,
+    dataDir,
     SocketServer,
   });
   const { port } = await instance.listen(0);
   const baseUrl = `http://127.0.0.1:${port}`;
   const health = await (await fetch(`${baseUrl}/api/healthz`)).json();
   if (health.status !== 'online') throw new Error(`Test server health is ${health.status}`);
-  return { instance, baseUrl };
+  return { instance, baseUrl, dataDir };
 }
 
 let browser = null;
@@ -904,5 +1036,6 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (serverInstance) await serverInstance.instance.close().catch(() => {});
+  if (serverInstance?.dataDir) fs.rmSync(serverInstance.dataDir, { recursive: true, force: true });
 }
 process.exit(exitCode);

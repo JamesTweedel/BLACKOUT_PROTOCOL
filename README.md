@@ -165,6 +165,34 @@ window expiry, the server stops the room tick timer. `GET /api/operation/status`
 returns `{ activeRooms, activeSimulationTimers }` for health checks and smoke
 tests.
 
+## Save and resume
+
+Exercises save automatically on the server after each state change and each
+simulation tick. The saved state includes the clock, workstation state,
+recorded actions, injects, player seats, and the after-action report when the
+exercise is complete.
+
+- In an active or completed exercise, **Save & leave** keeps the player's seat
+  and returns to the main menu. When that was the last connected player, the
+  simulation pauses so the state stays the same.
+- The main menu lists saved exercises with the scenario, channel, callsign,
+  role, status, and elapsed time. **Resume exercise** restores the saved state.
+  If the player was still connected to another exercise, that old room is
+  disconnected, saved, and stopped before the new one opens.
+- **Discard** removes a saved exercise from this player's list. If no players
+  remain in the saved room, the server also deletes the saved room file and
+  stops its tick timer.
+- Closing the browser tab or desktop window does not discard the exercise. An
+  open browser tab reconnects automatically on reload. In the desktop app,
+  saved exercise credentials are kept in the app's user data folder so they
+  survive the app restart even though the local port changes.
+- In a multiplayer room, other connected players keep working while one player
+  is away. A returning player resumes the same seat and role.
+- Saved room files use the desktop app's `userData/exercises` folder. The local
+  API server uses `OPERATIONS_DATA_DIR` when set, or
+  `.blackout-protocol-data/` under the working directory. Files are written
+  atomically with owner-only permissions.
+
 ## Exercise evaluation
 
 Every operation is scored and audited by the server:
@@ -228,6 +256,7 @@ The command rebuilds the desktop UI and server bundles, starts its own server
 on a free port, and opens real browser contexts. It plays one full solo Gulf
 Coast exercise and one full two-player exercise through the workstations. It
 checks console switching, workstation layout at 1280 px and 681 px, restored
-systems, and matching after-action reports on both clients. It does not need
-the smoke test server on port 3001. Run `node scripts/browser-test.mjs` directly
-after a desktop build to skip the rebuild.
+systems, matching after-action reports on both clients, and save and resume
+for a solo exercise and for a player who leaves a two-player exercise. It does
+not need the smoke test server on port 3001. Run `node scripts/browser-test.mjs`
+directly after a desktop build to skip the rebuild.

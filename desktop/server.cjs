@@ -704,7 +704,7 @@ function createDesktopServer(options = {}) {
       serveClient: false,
       allowRequest: allowSocketRequest,
     });
-    opsModule.registerOperationHandlers(io);
+    opsModule.registerOperationHandlers(io, { dataDir: options.dataDir ?? null });
   }
 
   const listen = (port = 0) =>

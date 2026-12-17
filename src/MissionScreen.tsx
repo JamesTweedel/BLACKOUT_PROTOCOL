@@ -281,8 +281,14 @@ export default function MissionScreen({
             {connected ? 'FIELD LINK STABLE' : 'FIELD LINK LOST'}
           </div>
 
-          <button type="button" className="secondary-button mission-leave-button" onClick={onLeave}>
-            <ArrowLeft size={13} />Leave operation
+          <button
+            type="button"
+            className="secondary-button mission-leave-button"
+            data-testid="button-save-leave"
+            title="Your progress saves automatically. Resume from the main menu."
+            onClick={onLeave}
+          >
+            <ArrowLeft size={13} />Save &amp; leave
           </button>
         </header>
 
@@ -447,7 +453,7 @@ export default function MissionScreen({
 
         <footer className="mission-footer">
           <span>BLACKOUT PROTOCOL // FIELD COMMAND / {roomCode}</span>
-          <span>Real-time multi-domain telemetry synchronized at 1 Hz</span>
+          <span>Real-time multi-domain telemetry synchronized at 1 Hz · Progress saves automatically</span>
         </footer>
       </div>
     </main>

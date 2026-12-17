@@ -135,6 +135,20 @@ html[data-motion="reduced"] *::after {
 .card-icon { position: absolute; right: 24px; top: 25px; color: #00cfe8; }
 .card-trigger { position: absolute; inset: 0; border: 0; background: transparent; color: inherit; text-align: left; }
 .action-card:focus-within { outline: 1px solid #00cfe8; outline-offset: -1px; }
+.saved-exercises { margin-top: 24px; border: 1px solid rgba(126, 158, 174, .17); background: rgba(13, 21, 28, .62); }
+.saved-exercises-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; border-bottom: 1px solid rgba(126, 158, 174, .17); }
+.saved-exercises-head h2 { margin: 10px 0 0; font: 600 22px var(--app-font-display); text-transform: uppercase; letter-spacing: .06em; }
+.saved-exercise-list { display: grid; }
+.saved-exercise-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 24px; border-bottom: 1px solid rgba(126, 158, 174, .12); background: rgba(18, 26, 34, .5); flex-wrap: wrap; }
+.saved-exercise-row:last-child { border-bottom: 0; }
+.saved-exercise-copy { min-width: 0; flex: 1 1 280px; }
+.saved-exercise-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #00cfe8; font: 9px var(--app-font-mono); letter-spacing: .12em; text-transform: uppercase; }
+.saved-exercise-meta span + span { color: #7e9099; }
+.saved-exercise-row h3 { margin: 8px 0 4px; font: 600 18px var(--app-font-display); text-transform: uppercase; letter-spacing: .05em; color: #e8f0f1; }
+.saved-exercise-row p { margin: 0; color: #9aa9b0; font-size: 11px; }
+.saved-exercise-clock { margin-top: 7px; color: #71838b; font: 9px var(--app-font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.saved-exercise-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 0 auto; }
+.saved-exercise-actions .primary-button, .saved-exercise-actions .danger-button { min-height: 42px; }
 .footer-line { display: flex; justify-content: space-between; align-items: center; padding-top: 22px; color: #53616a; font: 9px var(--app-font-mono); letter-spacing: .12em; text-transform: uppercase; }
 .footer-links { display: flex; gap: 20px; }
 .text-button { background: transparent; border: 0; padding: 0; color: #7e9099; font: inherit; letter-spacing: inherit; text-transform: inherit; }
@@ -256,6 +270,10 @@ html[data-motion="reduced"] *::after {
   .action-card { min-height: 115px; border-right: 0; border-bottom: 1px solid rgba(126, 158, 174, .17); }
   .action-card:last-child { border-bottom: 0; }
   .action-card h2 { margin-top: 11px; }
+  .saved-exercises-head { padding: 16px 18px; }
+  .saved-exercise-row { padding: 16px 18px; }
+  .saved-exercise-actions { width: 100%; }
+  .saved-exercise-actions .primary-button, .saved-exercise-actions .danger-button { flex: 1 1 auto; }
   .footer-line { align-items: flex-start; gap: 16px; flex-direction: column; font-size: 8px; }
   .lobby-main { padding: 25px 16px 38px; }
   .lobby-top { flex-direction: column; margin-bottom: 22px; }

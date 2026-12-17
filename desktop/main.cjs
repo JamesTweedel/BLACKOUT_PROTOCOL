@@ -38,6 +38,58 @@ function writeDesktopConfig(config) {
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 }
 
+function getSavedExercisesPath() {
+  return path.join(app.getPath('userData'), 'saved-exercises.json');
+}
+
+function sanitizeSavedExercises(raw) {
+  if (!Array.isArray(raw)) return [];
+  const cleanString = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+  const roleIds = new Set(['hacker', 'engineer', 'technician', 'strategist', 'controller']);
+  return raw
+    .slice(0, 20)
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const roomCode = cleanString(item.roomCode, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const playerId = cleanString(item.playerId, 80);
+      const reconnectToken = cleanString(item.reconnectToken, 128);
+      const scenarioId = cleanString(item.scenarioId, 48);
+      const mode = item.mode === 'solo' ? 'solo' : item.mode === 'multiplayer' ? 'multiplayer' : '';
+      if (!roomCode || !playerId || !reconnectToken || !scenarioId || !mode) return null;
+      const seconds = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0);
+      return {
+        roomCode,
+        playerId,
+        reconnectToken,
+        playerName: cleanString(item.playerName, 48) || 'Responder',
+        mode,
+        scenarioId,
+        phase: item.phase === 'complete' ? 'complete' : 'active',
+        elapsedSeconds: seconds(item.elapsedSeconds),
+        remainingSeconds: seconds(item.remainingSeconds),
+        roleId: roleIds.has(item.roleId) ? item.roleId : null,
+        savedAt: seconds(item.savedAt),
+      };
+    })
+    .filter(Boolean);
+}
+
+function readSavedExercises() {
+  try {
+    return sanitizeSavedExercises(JSON.parse(fs.readFileSync(getSavedExercisesPath(), 'utf8')));
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedExercises(raw) {
+  const exercises = sanitizeSavedExercises(raw);
+  const configPath = getSavedExercisesPath();
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(exercises)}\n`, { mode: 0o600 });
+  return exercises;
+}
+
 function networkStatusPayload() {
   const status = serverInstance?.getNetworkStatus() ?? {
     lanEnabled: lanActive,
@@ -100,6 +152,25 @@ ipcMain.handle('desktop:restart-app', (event) => {
   return { ok: true };
 });
 
+ipcMain.on('desktop:get-saved-exercises', (event) => {
+  try {
+    assertTrustedIpcSender(event);
+    event.returnValue = readSavedExercises();
+  } catch {
+    event.returnValue = [];
+  }
+});
+
+ipcMain.on('desktop:set-saved-exercises', (event, raw) => {
+  try {
+    assertTrustedIpcSender(event);
+    writeSavedExercises(raw);
+    event.returnValue = true;
+  } catch {
+    event.returnValue = false;
+  }
+});
+
 async function startLocalServer() {
   const { distDir, opsPath } = resolveAppPaths();
 
@@ -124,6 +195,7 @@ async function startLocalServer() {
     opsModule,
     opsError,
     lanEnabled: lanActive,
+    dataDir: path.join(app.getPath('userData'), 'exercises'),
     SocketServer,
   });
   await server.listen(0);
