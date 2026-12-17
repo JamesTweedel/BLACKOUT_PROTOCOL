@@ -115,15 +115,11 @@ html[data-motion="reduced"] *::after {
 .hero-note svg { color: #d95760; }
 .city-panel { min-height: 336px; position: relative; border: 1px solid rgba(93, 143, 164, .24); overflow: hidden; background: linear-gradient(145deg, rgba(9, 26, 36, .55), rgba(12, 20, 29, .9)); }
 .city-panel::before { content: ""; position: absolute; inset: 8px; z-index: 2; pointer-events: none; opacity: .5; background: linear-gradient(#00cfe8, #00cfe8) 0 0 / 16px 1.5px no-repeat, linear-gradient(#00cfe8, #00cfe8) 0 0 / 1.5px 16px no-repeat, linear-gradient(#00cfe8, #00cfe8) 100% 0 / 16px 1.5px no-repeat, linear-gradient(#00cfe8, #00cfe8) 100% 0 / 1.5px 16px no-repeat, linear-gradient(#00cfe8, #00cfe8) 0 100% / 16px 1.5px no-repeat, linear-gradient(#00cfe8, #00cfe8) 0 100% / 1.5px 16px no-repeat, linear-gradient(#00cfe8, #00cfe8) 100% 100% / 16px 1.5px no-repeat, linear-gradient(#00cfe8, #00cfe8) 100% 100% / 1.5px 16px no-repeat; }
-.city-panel::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(8, 20, 28, .86) 0%, rgba(8, 20, 28, .1) 20%, transparent 34%, transparent 74%, rgba(8, 20, 28, .92) 100%); }
-.city-schematic { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.city-schematic text { font-family: var(--app-font-mono); }
+.city-panel::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(8, 20, 28, .86) 0%, rgba(8, 20, 28, .24) 18%, rgba(8, 20, 28, .02) 38%, rgba(8, 20, 28, .14) 68%, rgba(8, 20, 28, .94) 100%); }
+.city-photo { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .city-flow { stroke-dasharray: 4 96; animation: city-flow 2.8s linear infinite; }
 @keyframes city-flow { to { stroke-dashoffset: -100; } }
-.city-schematic .city-ping { transform-box: fill-box; transform-origin: center; animation: city-ping 2.8s ease-out infinite; }
-@keyframes city-ping { 0% { transform: scale(.45); opacity: .8; } 70%, 100% { transform: scale(2); opacity: 0; } }
 @keyframes city-blink { 50% { opacity: .25; } }
-.city-schematic .city-blink { animation: city-blink 1.6s steps(2, end) infinite; transform-box: fill-box; transform-origin: center; }
 .map-label { position: absolute; z-index: 3; top: 22px; left: 22px; color: #86a6b2; font: 8px var(--app-font-mono); letter-spacing: .12em; }
 .map-coords { position: absolute; z-index: 3; right: 22px; top: 22px; color: #5d7681; font: 9px var(--app-font-mono); }
 .map-signal { position: absolute; z-index: 3; left: 22px; top: 38px; display: flex; align-items: center; gap: 7px; color: #e2515b; font: 8px var(--app-font-mono); letter-spacing: .12em; }
@@ -217,7 +213,7 @@ html[data-motion="reduced"] *::after {
 .role-capability { margin-top: 8px; color: #85959c; font-size: 10px; line-height: 1.55; }
 .role-option.scenario-option { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; align-items: center; }
 .scenario-thumb { display: block; border: 1px solid rgba(111, 145, 160, .22); background: #0a1821; overflow: hidden; line-height: 0; }
-.scenario-thumb svg { display: block; width: 100%; height: auto; }
+.scenario-thumb img { display: block; width: 100%; aspect-ratio: 240 / 104; object-fit: cover; }
 .scenario-option.selected .scenario-thumb { border-color: rgba(0, 207, 232, .55); }
 .scenario-copy { min-width: 0; }
 .classroom-graphic { display: block; width: 100%; height: auto; margin-top: 2px; border: 1px solid rgba(111, 145, 160, .2); background: #0a141b; }

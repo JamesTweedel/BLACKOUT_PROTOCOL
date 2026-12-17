@@ -8,7 +8,7 @@ import {
   Signal, Users, X, Zap,
 } from 'lucide-react';
 import MissionScreen from './MissionScreen';
-import { ClassroomNetworkGraphic, GridSchematic, ScenarioGraphic } from './graphics';
+import { ClassroomNetworkGraphic, GridMapImage, ScenarioImage } from './graphics';
 import type {
   OperationConfig,
   OperationRole,
@@ -381,8 +381,8 @@ function MainMenu() {
           <p className="hero-desc">A city-wide power failure has severed critical infrastructure. Assemble a response unit, assign your specialists, and bring the system back online.</p>
           <div className="hero-note"><ShieldAlert size={16} /> Incident level <strong style={{ color: '#d95760', fontWeight: 600 }}>critical</strong><span>—</span> coordination required</div>
         </div>
-        <div className="city-panel" role="img" aria-label="City power grid map with live feeders, a hospital on backup power, and one faulted sector">
-          <GridSchematic />
+        <div className="city-panel" role="img" aria-label="Aerial night view of a city power grid with a hospital complex, live cyan feeders, and one faulted sector in red">
+          <GridMapImage />
           <span className="map-label">GRID SCHEMATIC // LIVE</span>
           <span className="map-coords">40°42'51.2"N / 74°00'21.8"W</span>
           <span className="map-signal"><i />SIGNAL UNSTABLE</span>
@@ -726,7 +726,7 @@ function LobbyPage() {
                     disabled={!isHost || !!busyAction}
                     onClick={() => setScenarioId(scenario.id)}
                   >
-                    <div className="scenario-thumb"><ScenarioGraphic id={scenario.id} /></div>
+                    <div className="scenario-thumb"><ScenarioImage id={scenario.id} /></div>
                     <div className="scenario-copy">
                       <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
                       <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
