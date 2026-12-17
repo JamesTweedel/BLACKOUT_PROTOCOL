@@ -647,7 +647,7 @@ export function TechnicianWorkstation({
   const [turbSpan, setTurbSpan] = useState('');
   const [ph4, setPh4] = useState('');
   const [ph7, setPh7] = useState('');
-  const [pumpIndex, setPumpIndex] = useState(50);
+  const [pumpIndex, setPumpIndex] = useState(() => simulation?.water?.pumps?.['P-204']?.targetFlowIndex ?? 50);
   const [doseLbs, setDoseLbs] = useState('');
   const [chemical, setChemical] = useState('hypochlorite');
 
