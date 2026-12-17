@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { Server as SocketServer, Socket } from "socket.io";
 import {
   applyScheduledInjects,
@@ -229,7 +231,7 @@ export interface PublicRoomState extends Omit<RoomState, "players"> {
 }
 
 export type AckResult =
-  | { ok: true; room: PublicRoomState; playerId?: string; reconnectToken?: string }
+  | { ok: true; room?: PublicRoomState; playerId?: string; reconnectToken?: string }
   | { ok: false; error: string };
 
 const ROLES: RoleDefinition[] = [
@@ -287,7 +289,7 @@ const SCENARIOS: ScenarioDefinition[] = [
     name: "Substation Intrusion",
     level: "Cyber-physical",
     summary:
-      "A coordinated intrusion spoofs substation telemetry, trips feeder EF-1, and destabilizes turbine control while water and dispatch communications stay degraded.",
+      "A coordinated intrusion spoofs substation telemetry, trips feeder EF-1, and corrupts turbine governor and AVR set-points while water and dispatch communications stay degraded.",
     durationMinutes: 20,
   },
   {
@@ -295,7 +297,7 @@ const SCENARIOS: ScenarioDefinition[] = [
     name: "Chemical Spill Blackout",
     level: "Hazmat",
     summary:
-      "A rail derailment releases an industrial solvent toward the water intake during a substation lockout. Isolate the plant, switch to reservoir bypass, and evacuate.",
+      "A rail derailment ruptures a tank car of acetic acid toward the river intake while feeder EF-1 faults. Isolate the plant, switch to reservoir bypass, and evacuate.",
     durationMinutes: 20,
   },
 ];
@@ -304,12 +306,116 @@ const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const rooms = new Map<string, RoomState>();
 const socketIndex = new Map<string, { roomCode: string; playerId: string }>();
 const roomTimers = new Map<string, NodeJS.Timeout>();
+const ROOM_FILE_VERSION = 1;
+let operationDataDir: string | null = null;
+
+function getRoomFilePath(roomCode: string): string | null {
+  if (!operationDataDir) return null;
+  return path.join(operationDataDir, `${roomCode}.json`);
+}
+
+function persistRoom(room: RoomState): void {
+  if (!room.mission) return;
+  const filePath = getRoomFilePath(room.roomCode);
+  if (!filePath || !operationDataDir) return;
+  try {
+    fs.mkdirSync(operationDataDir, { recursive: true });
+    const payload = JSON.stringify({
+      version: ROOM_FILE_VERSION,
+      savedAt: Date.now(),
+      room: {
+        ...room,
+        players: room.players.map((player) => ({ ...player, socketId: null })),
+      },
+    });
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tempPath, payload, { mode: 0o600 });
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    console.error(
+      `[operations] Could not save exercise ${room.roomCode}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+function deletePersistedRoom(roomCode: string): void {
+  const filePath = getRoomFilePath(roomCode);
+  if (!filePath) return;
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch (error) {
+    console.error(
+      `[operations] Could not delete saved exercise ${roomCode}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+function isRestorableRoom(value: unknown): value is RoomState {
+  if (!value || typeof value !== "object") return false;
+  const room = value as RoomState;
+  if (typeof room.roomCode !== "string" || !/^[A-Z0-9]{6}$/.test(room.roomCode)) return false;
+  if (room.mode !== "solo" && room.mode !== "multiplayer") return false;
+  if (room.phase !== "active" || !room.mission || typeof room.mission !== "object") return false;
+  if (room.mission.phase !== "active" && room.mission.phase !== "complete") return false;
+  if (!room.mission.simulation || !room.mission.crisis || !room.mission.evaluation) return false;
+  if (!Array.isArray(room.players) || room.players.length === 0) return false;
+  return room.players.every(
+    (player) => player && typeof player.id === "string" && typeof player.reconnectToken === "string",
+  );
+}
+
+function loadPersistedRooms(): void {
+  if (!operationDataDir) return;
+  let filenames: string[];
+  try {
+    filenames = fs.readdirSync(operationDataDir);
+  } catch {
+    return;
+  }
+  for (const filename of filenames) {
+    if (!filename.endsWith(".json")) continue;
+    const filePath = path.join(operationDataDir, filename);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+        version?: number;
+        room?: unknown;
+      };
+      if (parsed?.version !== ROOM_FILE_VERSION || !isRestorableRoom(parsed.room)) continue;
+      const room = parsed.room;
+      if (`${room.roomCode}.json` !== filename) continue;
+      room.players.forEach((player) => {
+        player.socketId = null;
+        player.connected = false;
+      });
+      room.mission!.simulation.paused = true;
+      rooms.set(room.roomCode, room);
+    } catch (error) {
+      console.warn(
+        `[operations] Skipped saved exercise ${filename}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+}
 
 function stopRoomSimulationLoop(roomCode: string): void {
   const timer = roomTimers.get(roomCode);
   if (timer) {
     clearInterval(timer);
     roomTimers.delete(roomCode);
+  }
+}
+
+function ensureRoomSimulationLoop(io: SocketServer, room: RoomState): void {
+  if (
+    room.phase === "active" &&
+    room.mission &&
+    room.mission.phase === "active" &&
+    !roomTimers.has(room.roomCode)
+  ) {
+    startRoomSimulationLoop(io, room.roomCode);
   }
 }
 
@@ -351,6 +457,7 @@ function startRoomSimulationLoop(io: SocketServer, roomCode: string): void {
       finalized = true;
     }
 
+    persistRoom(room);
     emitRoom(io, room);
     if (finalized) {
       stopRoomSimulationLoop(roomCode);
@@ -429,9 +536,9 @@ function createMission(scenarioId: ScenarioId = "gulf_coast_cascade", durationSe
     gulf_coast_cascade:
       "Category 4 storm surge has overwhelmed coastal defenses. Utility power is unstable, raw water intake is suspected of saltwater intrusion, flood telemetry shows conflicting sensor readings, and low-lying neighborhoods require coordinated evacuation.",
     substation_intrusion:
-      "A coordinated cyber-physical intrusion has spoofed substation telemetry, induced a rogue breaker trip on EF-1, and destabilized turbine voltage control while regional water and emergency comms remain degraded.",
+      "A coordinated cyber-physical intrusion has spoofed substation telemetry, induced a rogue breaker trip on EF-1, and corrupted turbine governor and AVR set-points while regional water and emergency comms remain degraded.",
     chemical_spill_blackout:
-      "A rail derailment upstream has triggered a substation lockout and released an industrial solvent plume toward the municipal water intake. Isolate the plant, switch to reservoir bypass, and evacuate vulnerable sectors.",
+      "A rail derailment upstream has ruptured a tank car of acetic acid (UN 2789) and feeder EF-1 has faulted. The acid plume is moving toward the municipal water intake. Isolate the plant, switch to reservoir bypass, and evacuate vulnerable sectors. Substation telemetry integrity is unverified.",
   };
 
   const crisis: CrisisState = {
@@ -535,7 +642,9 @@ const PROCEDURE_PATTERNS = [
   "CRITICAL LOAD MISSING",
   "SHELTER RESOURCE HOLD",
   "COMMS BLOCK",
-  "ICS-209",
+  "SHELTER CENSUS",
+  "CAPACITY SHORTFALL",
+  "ROUTE ERROR",
   "HYDRAULIC LINEUP ERROR",
   "NO POWER ON 52-WTP",
   "MUST BE",
@@ -693,7 +802,7 @@ function buildAfterActionReport(
   const procedureErrors = rejected.filter((a) => !a.safety && a.area === "procedures");
   const accessErrors = rejected.filter((a) => a.area === "teamwork");
   const coordinationErrors = rejected.filter((a) =>
-    /TELEMETRY UNVERIFIED|COMMS BLOCK|ICS-209|SHELTER RESOURCE HOLD/i.test(a.message ?? ""),
+    /TELEMETRY UNVERIFIED|COMMS BLOCK|SHELTER CENSUS|MANIFEST MISMATCH|SHELTER RESOURCE HOLD/i.test(a.message ?? ""),
   );
 
   const injectReviews: InjectReview[] = mission.evaluation.injectLog.map((entry) => {
@@ -1018,12 +1127,43 @@ function removePlayerFromSocketIndex(socketId: string): void {
   socketIndex.delete(socketId);
 }
 
+function reassignHostIfNeeded(room: RoomState, removedPlayerId: string): void {
+  if (room.hostPlayerId === removedPlayerId || !room.players.some((player) => player.isHost)) {
+    const nextHost = room.players.find((player) => player.connected) ?? room.players[0];
+    room.hostPlayerId = nextHost.id;
+    room.players.forEach((player) => {
+      player.isHost = player.id === nextHost.id;
+    });
+  }
+}
+
 function leaveRoom(io: SocketServer, roomCode: string, playerId: string): PublicRoomState | null {
   const room = rooms.get(roomCode);
   if (!room) return null;
 
   const index = room.players.findIndex((player) => player.id === playerId);
   if (index === -1) return toPublicRoom(room);
+
+  // Once an exercise has started, leaving keeps the player's seat and the
+  // exercise state so the player can resume from the main menu.
+  if (room.mission) {
+    const player = room.players[index];
+    if (player?.socketId) {
+      removePlayerFromSocketIndex(player.socketId);
+    }
+    if (player) {
+      player.socketId = null;
+      player.connected = false;
+    }
+    const anyConnected = room.players.some((member) => member.connected);
+    if (!anyConnected || room.mission.phase === "complete") {
+      room.mission.simulation.paused = true;
+      stopRoomSimulationLoop(roomCode);
+    }
+    persistRoom(room);
+    emitRoom(io, room);
+    return toPublicRoom(room);
+  }
 
   const [removed] = room.players.splice(index, 1);
   if (removed?.socketId) {
@@ -1036,19 +1176,26 @@ function leaveRoom(io: SocketServer, roomCode: string, playerId: string): Public
     return null;
   }
 
-  if (room.hostPlayerId === playerId || !room.players.some((player) => player.isHost)) {
-    const nextHost = room.players.find((player) => player.connected) ?? room.players[0];
-    room.hostPlayerId = nextHost.id;
-    room.players.forEach((player) => {
-      player.isHost = player.id === nextHost.id;
-    });
-  }
+  reassignHostIfNeeded(room, playerId);
 
   emitRoom(io, room);
   return toPublicRoom(room);
 }
 
-export function registerOperationHandlers(io: SocketServer): void {
+export interface OperationStorageOptions {
+  dataDir?: string | null;
+}
+
+export function registerOperationHandlers(
+  io: SocketServer,
+  options: OperationStorageOptions = {},
+): void {
+  operationDataDir =
+    typeof options?.dataDir === "string" && options.dataDir.trim().length > 0
+      ? path.resolve(options.dataDir)
+      : null;
+  if (operationDataDir) loadPersistedRooms();
+
   io.on("connection", (socket: Socket) => {
     const respond = (ack: unknown, payload: AckResult) => {
       if (typeof ack === "function") {
@@ -1057,7 +1204,17 @@ export function registerOperationHandlers(io: SocketServer): void {
     };
 
     const bindPlayerSocket = (room: RoomState, player: PlayerState) => {
+      const current = socketIndex.get(socket.id);
+      if (current && (current.roomCode !== room.roomCode || current.playerId !== player.id)) {
+        // This socket is switching rooms (for example, resuming a different
+        // saved exercise). Disconnect the old seat, save it, and stop its timer
+        // when no player remains connected.
+        void socket.leave(current.roomCode);
+        leaveRoom(io, current.roomCode, current.playerId);
+      }
       if (player.socketId && player.socketId !== socket.id) {
+        const previousSocket = io.sockets.sockets.get(player.socketId);
+        if (previousSocket) void previousSocket.leave(room.roomCode);
         removePlayerFromSocketIndex(player.socketId);
       }
       player.socketId = socket.id;
@@ -1171,6 +1328,7 @@ export function registerOperationHandlers(io: SocketServer): void {
         if (returning) {
           returning.name = playerName;
           bindPlayerSocket(room, returning);
+          ensureRoomSimulationLoop(io, room);
           const publicRoom = toPublicRoom(room);
           respond(ack, {
             ok: true,
@@ -1239,6 +1397,7 @@ export function registerOperationHandlers(io: SocketServer): void {
       }
 
       bindPlayerSocket(room, player);
+      ensureRoomSimulationLoop(io, room);
       const publicRoom = toPublicRoom(room);
       respond(ack, {
         ok: true,
@@ -1329,6 +1488,7 @@ export function registerOperationHandlers(io: SocketServer): void {
       room.phase = "active";
       room.mission = createMission(scenarioId, durationSec);
       startRoomSimulationLoop(io, room.roomCode);
+      persistRoom(room);
       const publicRoom = toPublicRoom(room);
       respond(ack, { ok: true, room: publicRoom });
       emitRoom(io, room);
@@ -1414,6 +1574,7 @@ export function registerOperationHandlers(io: SocketServer): void {
         recordMilestones(mission);
       }
       mission.revision += 1;
+      persistRoom(room);
       const publicRoom = toPublicRoom(room);
       respond(ack, { ok: true, room: publicRoom });
       emitRoom(io, room);
@@ -1451,6 +1612,7 @@ export function registerOperationHandlers(io: SocketServer): void {
         if (!controllerAttempt && room.mission.phase === "active") {
           recordAction(room.mission, player, { workstation, targetId, operation }, { ok: false, message: denied });
           room.mission.revision += 1;
+          persistRoom(room);
           emitRoom(io, room);
         }
         respond(ack, { ok: false, error: denied });
@@ -1483,6 +1645,7 @@ export function registerOperationHandlers(io: SocketServer): void {
         finalizeMission(room.players, room.mission);
         stopRoomSimulationLoop(room.roomCode);
       }
+      persistRoom(room);
 
       const publicRoom = toPublicRoom(room);
       if (!result.ok) {
@@ -1493,6 +1656,56 @@ export function registerOperationHandlers(io: SocketServer): void {
 
       respond(ack, { ok: true, room: publicRoom });
       emitRoom(io, room);
+    });
+
+    socket.on("discard_exercise", (payload: Record<string, unknown>, ack?: unknown) => {
+      const roomCode = normalizeRoomCode(payload?.roomCode);
+      const playerId = typeof payload?.playerId === "string" ? payload.playerId : "";
+      const reconnectToken = typeof payload?.reconnectToken === "string" ? payload.reconnectToken : "";
+      if (!roomCode || !playerId || !reconnectToken) {
+        respond(ack, { ok: false, error: "Saved exercise credentials are incomplete." });
+        return;
+      }
+      const room = rooms.get(roomCode);
+      if (!room) {
+        respond(ack, { ok: false, error: "Saved exercise is no longer available." });
+        return;
+      }
+      const player = room.players.find(
+        (member) => member.id === playerId && member.reconnectToken === reconnectToken,
+      );
+      if (!player) {
+        respond(ack, { ok: false, error: "Saved exercise credentials could not be verified." });
+        return;
+      }
+
+      if (player.socketId) {
+        const playerSocket = io.sockets.sockets.get(player.socketId);
+        if (playerSocket) void playerSocket.leave(room.roomCode);
+        removePlayerFromSocketIndex(player.socketId);
+      }
+      const index = room.players.findIndex((member) => member.id === playerId);
+      if (index !== -1) room.players.splice(index, 1);
+
+      if (room.players.length === 0) {
+        stopRoomSimulationLoop(room.roomCode);
+        rooms.delete(room.roomCode);
+        deletePersistedRoom(room.roomCode);
+        respond(ack, { ok: true });
+        return;
+      }
+
+      reassignHostIfNeeded(room, playerId);
+      if (room.mission) {
+        const anyConnected = room.players.some((member) => member.connected);
+        if (!anyConnected || room.mission.phase === "complete") {
+          room.mission.simulation.paused = true;
+          stopRoomSimulationLoop(room.roomCode);
+        }
+        persistRoom(room);
+      }
+      emitRoom(io, room);
+      respond(ack, { ok: true, room: toPublicRoom(room) });
     });
 
     socket.on("leave_room", (payload: Record<string, unknown>, ack?: unknown) => {
@@ -1519,6 +1732,14 @@ export function registerOperationHandlers(io: SocketServer): void {
       if (!player || player.socketId !== socket.id) return;
       player.connected = false;
       player.socketId = null;
+      if (room.mission) {
+        const anyConnected = room.players.some((member) => member.connected);
+        if (!anyConnected || room.mission.phase === "complete") {
+          room.mission.simulation.paused = true;
+          stopRoomSimulationLoop(room.roomCode);
+        }
+        persistRoom(room);
+      }
       emitRoom(io, room);
     });
   });

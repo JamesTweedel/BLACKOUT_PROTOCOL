@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   HackerWorkstation,
   EngineerWorkstation,
@@ -6,12 +6,24 @@ import {
   TechnicianWorkstation,
   ControllerWorkstation,
 } from './SpecialistWorkstations';
+import FirstPersonView from './FirstPersonView';
+import {
+  fieldDraftStorageKey,
+  readFieldDrafts,
+  writeFieldDrafts,
+  type FieldCommandFeedback,
+  type FieldDrafts,
+  type SimCommandResult,
+} from './workstation-shared';
+import { readFieldSoundPreference, writeFieldSoundPreference } from './field-audio';
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   Check,
   Clock,
+  Eye,
+  Monitor,
   Radio,
   ShieldAlert,
   Terminal,
@@ -37,7 +49,7 @@ type MissionScreenProps = {
     targetId: string,
     operation: string,
     params?: Record<string, unknown>,
-  ) => void;
+  ) => Promise<SimCommandResult> | void;
   onControllerInject?: (payload: Record<string, unknown>) => void;
   onLeave: () => void;
 };
@@ -212,7 +224,88 @@ export default function MissionScreen({
   onLeave,
 }: MissionScreenProps) {
   const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
-  const activeRole: LobbyRoleId = mode === 'solo' ? soloActiveRole : (roleId ?? 'engineer');
+  const [multiActiveRole, setMultiActiveRole] = useState<LobbyRoleId | null>(null);
+  const [viewMode, setViewMode] = useState<'field' | 'console'>('field');
+  const draftStorageKey = fieldDraftStorageKey(roomCode, playerName);
+  const [fieldDrafts, setFieldDrafts] = useState<FieldDrafts>(() => readFieldDrafts(draftStorageKey));
+  const [fieldSoundEnabled, setFieldSoundEnabled] = useState(readFieldSoundPreference);
+  const [commandFeedback, setCommandFeedback] = useState<FieldCommandFeedback | null>(null);
+  const feedbackIdRef = useRef(0);
+
+  useEffect(() => {
+    writeFieldDrafts(draftStorageKey, fieldDrafts);
+  }, [draftStorageKey, fieldDrafts]);
+
+  const toggleFieldSound = () => {
+    setFieldSoundEnabled((current) => {
+      const next = !current;
+      writeFieldSoundPreference(next);
+      return next;
+    });
+  };
+
+  const handleFieldCommand = (
+    workstation: RoleId,
+    targetId: string,
+    operation: string,
+    params?: Record<string, unknown>,
+  ): Promise<SimCommandResult> => {
+    const id = ++feedbackIdRef.current;
+    const label = `${operation.replace(/_/g, ' ').toLowerCase()} · ${targetId}`;
+    setCommandFeedback({
+      id,
+      role: workstation,
+      targetId,
+      operation,
+      status: 'pending',
+      message: `Sending ${label}...`,
+    });
+    let pending: Promise<SimCommandResult | void>;
+    try {
+      pending = Promise.resolve(onSimCommand(workstation, targetId, operation, params));
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    return pending
+      .then((result) => {
+        const ok =
+          !result || typeof result !== 'object' || !('ok' in result)
+            ? true
+            : Boolean((result as SimCommandResult).ok);
+        const error =
+          result && typeof result === 'object' && 'error' in result
+            ? (result as SimCommandResult).error
+            : '';
+        const message = ok ? `Accepted · ${label}` : error || 'Operation rejected.';
+        setCommandFeedback((current) =>
+          current?.id === id ? { ...current, status: ok ? 'ok' : 'error', message } : current,
+        );
+        return { ok, error: ok ? undefined : message };
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : 'Unable to complete request.';
+        setCommandFeedback((current) =>
+          current?.id === id ? { ...current, status: 'error', message } : current,
+        );
+        return { ok: false, error: message };
+      });
+  };
+  const specialistRoles: LobbyRoleId[] = ['hacker', 'engineer', 'technician', 'strategist'];
+  const assignedRoleIds = new Set(players.map((player) => player.roleId).filter(Boolean));
+  const multiplayerRoles: LobbyRoleId[] =
+    roleId === 'controller'
+      ? ['controller']
+      : roleId && specialistRoles.includes(roleId)
+        ? [roleId, ...specialistRoles.filter((r) => r !== roleId && !assignedRoleIds.has(r))]
+        : specialistRoles.filter((r) => !assignedRoleIds.has(r));
+  const availableRoles: LobbyRoleId[] =
+    mode === 'solo' ? [...specialistRoles, 'controller'] : multiplayerRoles;
+  const activeRole: LobbyRoleId =
+    mode === 'solo'
+      ? soloActiveRole
+      : multiActiveRole && availableRoles.includes(multiActiveRole)
+        ? multiActiveRole
+        : roleId ?? availableRoles[0] ?? 'engineer';
 
   const crisis = mission?.crisis;
   const simulation = mission?.simulation;
@@ -265,8 +358,14 @@ export default function MissionScreen({
             {connected ? 'FIELD LINK STABLE' : 'FIELD LINK LOST'}
           </div>
 
-          <button type="button" className="secondary-button mission-leave-button" onClick={onLeave}>
-            <ArrowLeft size={13} />Leave operation
+          <button
+            type="button"
+            className="secondary-button mission-leave-button"
+            data-testid="button-save-leave"
+            title="Your progress saves automatically. Resume from the main menu."
+            onClick={onLeave}
+          >
+            <ArrowLeft size={13} />Save &amp; leave
           </button>
         </header>
 
@@ -302,21 +401,49 @@ export default function MissionScreen({
           </div>
         </div>
 
-        {mode === 'solo' && (
-          <div className="ws-role-switcher" role="tablist" aria-label="Solo specialist console switcher">
-            {(['hacker', 'engineer', 'technician', 'strategist', 'controller'] as LobbyRoleId[]).map((r) => (
+        {availableRoles.length > 1 && (
+          <div
+            className="ws-role-switcher"
+            role="tablist"
+            aria-label={mode === 'solo' ? 'Solo specialist console switcher' : 'Available specialist consoles'}
+          >
+            {availableRoles.map((r) => (
               <button
                 key={r}
                 type="button"
                 role="tab"
                 aria-selected={activeRole === r}
                 className={`ws-role-tab ${activeRole === r ? 'is-active' : ''}`}
-                onClick={() => setSoloActiveRole(r)}
+                title={mode === 'multiplayer' && r === roleId ? 'Your assigned role' : undefined}
+                onClick={() => (mode === 'solo' ? setSoloActiveRole(r) : setMultiActiveRole(r))}
               >
                 <Terminal size={13} />
                 {ROLE_LABELS[r]}
               </button>
             ))}
+          </div>
+        )}
+
+        {activeRole !== 'controller' && (
+          <div className="mission-view-toggle" role="tablist" aria-label="Station view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'field'}
+              data-testid="button-view-field"
+              onClick={() => setViewMode('field')}
+            >
+              <Eye size={13} />Field view (FPV)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'console'}
+              data-testid="button-view-console"
+              onClick={() => setViewMode('console')}
+            >
+              <Monitor size={13} />Control console
+            </button>
           </div>
         )}
 
@@ -333,46 +460,68 @@ export default function MissionScreen({
 
         <div className="mission-workspace">
           <div className="mission-workstation-host">
-            {activeRole === 'hacker' && (
-              <HackerWorkstation
+            {viewMode === 'field' && activeRole !== 'controller' ? (
+              <FirstPersonView
+                role={activeRole}
                 crisis={crisis}
                 simulation={simulation}
                 disabled={disabled}
-                onSimCommand={onSimCommand}
+                onSimCommand={handleFieldCommand}
+                drafts={fieldDrafts}
+                onDraftsChange={setFieldDrafts}
+                soundEnabled={fieldSoundEnabled}
+                onToggleSound={toggleFieldSound}
+                commandFeedback={commandFeedback?.role === activeRole ? commandFeedback : null}
+                onDismissFeedback={() => setCommandFeedback(null)}
               />
-            )}
-            {activeRole === 'engineer' && (
-              <EngineerWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'technician' && (
-              <TechnicianWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'strategist' && (
-              <StrategistWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'controller' && (
-              <ControllerWorkstation
-                mission={mission}
-                simulation={simulation}
-                disabled={disabled}
-                actionPending={actionPending}
-                onControllerInject={onControllerInject}
-              />
+            ) : (
+              <div className="mission-console-view" data-testid="console-view">
+                {activeRole === 'hacker' && (
+                  <HackerWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                    commandDraft={fieldDrafts.hacker.cliInput}
+                    onCommandDraftChange={(value) =>
+                      setFieldDrafts((prev) => ({ ...prev, hacker: { ...prev.hacker, cliInput: value } }))
+                    }
+                  />
+                )}
+                {activeRole === 'engineer' && (
+                  <EngineerWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'technician' && (
+                  <TechnicianWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'strategist' && (
+                  <StrategistWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'controller' && (
+                  <ControllerWorkstation
+                    mission={mission}
+                    simulation={simulation}
+                    disabled={disabled}
+                    actionPending={actionPending}
+                    onControllerInject={onControllerInject}
+                  />
+                )}
+              </div>
             )}
           </div>
 
@@ -426,7 +575,7 @@ export default function MissionScreen({
 
         <footer className="mission-footer">
           <span>BLACKOUT PROTOCOL // FIELD COMMAND / {roomCode}</span>
-          <span>Real-time multi-domain telemetry synchronized at 1 Hz</span>
+          <span>Real-time multi-domain telemetry synchronized at 1 Hz · Progress saves automatically</span>
         </footer>
       </div>
     </main>

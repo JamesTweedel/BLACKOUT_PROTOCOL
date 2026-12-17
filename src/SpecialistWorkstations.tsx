@@ -16,20 +16,26 @@ import {
   Waves,
   Zap,
 } from 'lucide-react';
+import {
+  CompleteBanner,
+  FACILITY_NAMES,
+  Readout,
+  createSimCommand,
+  engineerCompleteText,
+  engineerReadouts,
+  getArmedFeederDemand,
+  getEngineerSync,
+  hackerCompleteText,
+  hackerReadouts,
+  strategistCompleteText,
+  strategistReadouts,
+  technicianCompleteText,
+  technicianReadouts,
+  type RoleId,
+  type WorkstationProps,
+} from './workstation-shared';
 
-export type RoleId = 'hacker' | 'engineer' | 'strategist' | 'technician';
-
-export type WorkstationProps = {
-  crisis: any;
-  simulation: any;
-  disabled: boolean;
-  onSimCommand?: (
-    workstation: RoleId,
-    targetId: string,
-    operation: string,
-    params?: Record<string, unknown>,
-  ) => void;
-};
+export type { RoleId, WorkstationProps } from './workstation-shared';
 
 function PanelHead({ icon, name, sub }: { icon: ReactNode; name: string; sub: string }) {
   return (
@@ -45,23 +51,6 @@ function PanelHead({ icon, name, sub }: { icon: ReactNode; name: string; sub: st
   );
 }
 
-function Readout({
-  label,
-  value,
-  status,
-}: {
-  label: string;
-  value: string;
-  status: 'good' | 'warn' | 'bad';
-}) {
-  return (
-    <div className={`ws-readout status-${status}`}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
 // ============================================================================
 // 1. CYBERSECURITY ANALYST — PURE UNIX/SCADA CLI & LIVE HEX PCAP TAP
 // ============================================================================
@@ -70,23 +59,33 @@ export function HackerWorkstation({
   simulation,
   disabled,
   onSimCommand,
-}: WorkstationProps) {
-  const [cliInput, setCliInput] = useState('');
+  embedded = false,
+  commandDraft,
+  onCommandDraftChange,
+}: WorkstationProps & {
+  embedded?: boolean;
+  commandDraft?: string;
+  onCommandDraftChange?: (value: string) => void;
+}) {
+  const [localCliInput, setLocalCliInput] = useState('');
+  const cliInput = commandDraft ?? localCliInput;
+  const setCliInput = (value: string) => {
+    onCommandDraftChange?.(value);
+    if (commandDraft === undefined) setLocalCliInput(value);
+  };
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [terminalLog, setTerminalLog] = useState<
     Array<{ prompt?: string; text: string; tone: 'sys' | 'ok' | 'err' | 'pcap' }>
   >([
     {
-      text: 'OT-SOC-NODE01 (Linux 6.1.0-rt-scada) // IDS SUBSYSTEM ACTIVE\n[KERN-ALERT] Unauthenticated BACnet/IP UDP replay sequence detected on perimeter bus. Type "help" for forensic utilities.',
+      text: 'OT-SOC-NODE01 (Linux 6.1.0-rt-scada) // IDS SUBSYSTEM ACTIVE\n[KERN-ALERT] Unauthenticated DNP3/TCP replay sequence detected on the substation WAN (port 20000). Type "help" for forensic utilities.',
       tone: 'err',
     },
   ]);
 
   const cyber = simulation?.cyber;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('hacker', targetId, operation, params);
-  };
+  const cmd = createSimCommand('hacker', onSimCommand);
 
   const pushLog = (text: string, tone: 'sys' | 'ok' | 'err' | 'pcap' = 'sys', prompt?: string) => {
     setTerminalLog((prev) => [...prev.slice(-24), { prompt, text, tone }]);
@@ -96,13 +95,13 @@ export function HackerWorkstation({
     const val = cliInput.trim();
     const candidates = [
       'help',
-      'tcpdump -XX -i eth0 udp',
+      'tcpdump -XX -i eth0 tcp port 20000',
       'show interfaces',
       'cat /etc/radio/repeater.conf',
       'verify sensors',
-      'iptables -A INPUT -s 198.51.100.24 -p udp --dport 47808 -j DROP',
+      'iptables -A INPUT -s 198.51.100.24 -p tcp --dport 20000 -j DROP',
       'quarantine edge-relay-02',
-      'radio-ctl --chan 7 --cipher AES-256 --psk INCIDENT-26',
+      'radio-ctl --chan 7 --cipher AES-256 --key INCIDENT-26',
     ];
     const match = candidates.find((c) => c.startsWith(val) && c !== val);
     if (match) setCliInput(match);
@@ -126,13 +125,13 @@ export function HackerWorkstation({
       pushLog(
         [
           'UNIX / SCADA OT-SOC FORENSIC & REMEDIATION TOOLKIT:',
-          '  tcpdump -XX -i eth0 udp                                   Capture live BACnet/IP UDP frames & hex payload',
+          '  tcpdump -XX -i eth0 tcp port 20000                        Capture live DNP3/TCP frames & hex payload',
           '  show interfaces                                           Inspect edge relay RX rates & compromise flags',
           '  cat /etc/radio/repeater.conf                              Inspect R1/R2 dispatch repeater channel & cipher config',
           '  verify sensors                                            Correlate SCADA values vs physical radar & lab bench',
-          '  iptables -A INPUT -s <IP> -p udp --dport <PORT> -j DROP   Stage perimeter netfilter IOC drop rule',
+          '  iptables -A INPUT -s <IP> -p tcp --dport <PORT> -j DROP   Stage perimeter netfilter IOC drop rule',
           '  quarantine <RELAY_ID>                                     Enforce ACL & isolate compromised edge relay',
-          '  radio-ctl --chan <CH> --cipher <ALG> --psk <KEY>          Synchronize & re-key dispatch repeaters',
+          '  radio-ctl --chan <CH> --cipher <ALG> --key <KEY>          Synchronize & re-key dispatch repeaters',
         ].join('\n'),
         'sys',
       );
@@ -142,11 +141,11 @@ export function HackerWorkstation({
     if (lower.startsWith('tcpdump')) {
       pushLog(line, 'sys', 'soc@ot-node01:~$');
       if (!cyber?.telemetrySpoofActive) {
-        pushLog('0 packets captured matching filter · Perimeter BACnet/IP bus authenticated.', 'ok');
+        pushLog('0 packets captured matching filter · Substation DNP3/TCP link authenticated.', 'ok');
       } else {
         const latest = cyber.livePacketFeed?.[cyber.livePacketFeed.length - 1];
         pushLog(
-          `14:02:11.041 IP ${latest?.srcIp ?? '198.51.100.24'}.51920 > 10.24.8.12.${latest?.dstPort ?? 47808}: UDP, length 64\n  0x0000: ${latest?.hexPayload ?? '81 0a 00 19 01 04 00 05 0c 0c 00 00 00 07'}\n  [IDS] ${latest?.spoofedField ?? 'analogInput:7 REPLAY_SEQ_DUP'} via ${latest?.targetDevice ?? 'edge-relay-02'}`,
+                    `14:02:11.041 IP ${latest?.srcIp ?? '198.51.100.24'}.51920 > 10.24.8.12.${latest?.dstPort ?? 20000}: TCP, length 64\n  0x0000: ${latest?.hexPayload ?? '05 64 13 c4 01 00 02 00 24 fb c0 c1 81 00 00 1e 03 00 07 07 b6 01 00 00 4c fa'}\n  [IDS] ${latest?.spoofedField ?? 'AnalogInput 7 REPLAY_SEQ_DUP'} via ${latest?.targetDevice ?? 'edge-relay-02'}`,
           'pcap',
         );
       }
@@ -157,7 +156,7 @@ export function HackerWorkstation({
       pushLog(line, 'sys', 'soc@ot-node01:~$');
       pushLog(
         `edge-relay-01: UP (0.4% load)\nedge-relay-02: ${
-          cyber?.edgeRelayCompromised ? 'COMPROMISED [INGRESS REPLAY 198.51.100.24 -> UDP/47808]' : 'QUARANTINED [ACL ENFORCED]'
+          cyber?.edgeRelayCompromised ? 'COMPROMISED [INGRESS REPLAY 198.51.100.24 -> TCP/20000]' : 'QUARANTINED [ACL ENFORCED]'
         }\nedge-relay-03: UP (0.6% load)`,
         cyber?.edgeRelayCompromised ? 'err' : 'ok',
       );
@@ -168,8 +167,8 @@ export function HackerWorkstation({
       pushLog(line, 'sys', 'soc@ot-node01:~$');
       pushLog(
         cyber?.repeatersSynchronized
-          ? 'R1: CHAN=7 CIPHER=AES-256-GCM PSK=INCIDENT-26 [SYNC_LOCKED]\nR2: CHAN=7 CIPHER=AES-256-GCM PSK=INCIDENT-26 [SYNC_LOCKED]'
-          : 'R1 (PRIMARY): CHAN=7 CIPHER=AES-256-GCM PSK=INCIDENT-26\nR2 (BACKUP):  CHAN=3 CIPHER=DES-OFB     PSK=DEFAULT_00   [DRIFT/UNENCRYPTED]',
+          ? 'R1: CHAN=7 CIPHER=AES-256 KEY=INCIDENT-26 [SYNC_LOCKED]\nR2: CHAN=7 CIPHER=AES-256 KEY=INCIDENT-26 [SYNC_LOCKED]'
+          : 'R1 (PRIMARY): CHAN=7 CIPHER=AES-256 KEY=INCIDENT-26\nR2 (BACKUP):  CHAN=3 CIPHER=DES-OFB     KEY=DEFAULT_00   [DRIFT/UNENCRYPTED]',
         cyber?.repeatersSynchronized ? 'ok' : 'err',
       );
       return;
@@ -187,11 +186,11 @@ export function HackerWorkstation({
     if (lower.startsWith('iptables')) {
       pushLog(line, 'sys', 'soc@ot-node01:~$');
       const hasIp = line.includes('198.51.100.24');
-      const hasUdp = /\budp\b/i.test(line);
-      const hasPort = line.includes('47808');
+      const hasTcp = /\btcp\b/i.test(line);
+      const hasPort = line.includes('20000');
       const hasDrop = /\b(DROP|REJECT)\b/i.test(line);
-      if (!hasIp || !hasUdp || !hasPort || !hasDrop) {
-        pushLog('iptables: syntax/policy error — specify attacker source IP, UDP protocol, destination port, and -j DROP.', 'err');
+      if (!hasIp || !hasTcp || !hasPort || !hasDrop) {
+        pushLog('iptables: syntax/policy error — specify attacker source IP, TCP protocol, destination port 20000, and -j DROP.', 'err');
         return;
       }
       cmd('FW-OT-01', 'SYNC_SOC_STATE', { ruleStaged: true });
@@ -222,13 +221,13 @@ export function HackerWorkstation({
       }
       const chanOk = /--chan\s+7\b/i.test(line);
       const cipherOk = /--cipher\s+AES-256\b/i.test(line);
-      const pskOk = /--psk\s+INCIDENT-26\b/i.test(line);
-      if (!chanOk || !cipherOk || !pskOk) {
-        pushLog('radio-ctl: key exchange rejected — match channel, cipher suite, and PSK from /etc/radio/repeater.conf.', 'err');
+      const keyOk = /--key\s+INCIDENT-26\b/i.test(line);
+      if (!chanOk || !cipherOk || !keyOk) {
+        pushLog('radio-ctl: key exchange rejected — match channel, cipher suite, and key from /etc/radio/repeater.conf.', 'err');
         return;
       }
       cmd('RADIO-NET', 'SYNC_SOC_STATE', { radioConfigured: true });
-      pushLog('[OK] Repeaters R1 & R2 synchronized on Channel 7 (AES-256-GCM / INCIDENT-26). Emergency dispatch net online.', 'ok');
+      pushLog('[OK] Repeaters R1 & R2 synchronized on Channel 7 (AES-256 / INCIDENT-26). Emergency dispatch net online.', 'ok');
       return;
     }
 
@@ -247,42 +246,22 @@ export function HackerWorkstation({
 
   return (
     <section className="ws-card ws-hacker">
-      <PanelHead
-        icon={<Network size={19} />}
-        name="OT SOC // UNIX FORENSIC SHELL & LIVE PACKET TAP"
-        sub="CYBERSECURITY ANALYST · CLI INTRUSION CONTAINMENT & CRYPTO RE-KEYING"
-      />
-
-      <div className="ws-status-strip">
-        <Readout
-          label="SCADA TELEMETRY"
-          value={cyber.telemetrySpoofActive ? 'REPLAY SPOOF ACTIVE' : 'AUTHENTICATED'}
-          status={cyber.telemetrySpoofActive ? 'bad' : 'good'}
-        />
-        <Readout
-          label="EDGE-RELAY-02"
-          value={cyber.edgeRelayCompromised ? 'COMPROMISED' : 'QUARANTINED'}
-          status={cyber.edgeRelayCompromised ? 'bad' : 'good'}
-        />
-        <Readout
-          label="FIREWALL IOC"
-          value={cyber.firewallRuleApplied ? 'ENFORCED' : cyber.firewallRuleStaged ? `STAGED (PIVOT ${cyber.pivotCountdownSec}s)` : 'UNCONFIGURED'}
-          status={cyber.firewallRuleApplied ? 'good' : cyber.firewallRuleStaged ? 'warn' : 'bad'}
-        />
-        <Readout
-          label="DISPATCH REPEATERS"
-          value={cyber.repeatersSynchronized ? 'CH-7 AES-256 SYNC' : 'DESYNCHRONIZED'}
-          status={cyber.repeatersSynchronized ? 'good' : 'bad'}
-        />
-      </div>
-
-      {crisis?.commsStatus === 'restored' && cyber.repeatersSynchronized && (
-        <div className="ws-complete">
-          OT NETWORK & DISPATCH CRYPTO SECURED — Replay injection dropped on edge-relay-02; Repeaters R1 & R2 synchronized on Channel 7 (AES-256 / INCIDENT-26).
-        </div>
+      {!embedded && (
+        <>
+          <PanelHead
+            icon={<Network size={19} />}
+            name="OT SOC // UNIX FORENSIC SHELL & LIVE PACKET TAP"
+            sub="CYBERSECURITY ANALYST · CLI INTRUSION CONTAINMENT & CRYPTO RE-KEYING"
+          />
+          <div className="ws-status-strip">
+            {hackerReadouts(cyber).map((readout) => <Readout key={readout.label} {...readout} />)}
+          </div>
+        </>
       )}
 
-      <div className="ws-subhead">LIVE PERIMETER PACKET TAP (eth0 · RAW HEX / BACnet/IP)</div>
+      <CompleteBanner text={hackerCompleteText(crisis, cyber)} />
+
+      <div className="ws-subhead">LIVE PERIMETER PACKET TAP (eth0 · RAW HEX / DNP3 OVER TCP)</div>
       <div className="ws-pcap-strip">
         {cyber.telemetrySpoofActive ? (
           (cyber.livePacketFeed ?? []).slice(-3).map((pkt: any, idx: number) => (
@@ -340,6 +319,7 @@ export function HackerWorkstation({
               }
             }}
             placeholder='Enter forensic/mitigation command (type "help")...'
+            aria-label="Terminal command"
           />
         </form>
       </div>
@@ -357,9 +337,7 @@ export function EngineerWorkstation({
   onSimCommand,
 }: WorkstationProps) {
   const power = simulation?.power;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('engineer', targetId, operation, params);
-  };
+  const cmd = createSimCommand('engineer', onSimCommand);
 
   if (!power) {
     return (
@@ -375,12 +353,8 @@ export function EngineerWorkstation({
   const bt1 = power.breakers['52-BT1'];
   const g1 = power.breakers['52-G1'];
   const feeders = ['52-HOSP', '52-WTP', '52-COMM', '52-SH'].map((id) => power.breakers[id]);
-  const armedDemand = feeders.reduce((acc, f) => acc + (f.closed ? f.loadMW : 0), 0);
-
-  const freqOk = Math.abs(gen.frequencyHz - 60.0) <= 0.12;
-  const voltOk = gen.voltagePu >= 0.97 && gen.voltagePu <= 1.03;
-  const phaseOk = Math.abs(gen.phaseAngleDeg) <= 8;
-  const syncWindowReady = gen.running && freqOk && voltOk && phaseOk;
+  const armedDemand = getArmedFeederDemand(power);
+  const { freqOk, voltOk, phaseOk } = getEngineerSync(power);
 
   return (
     <section className="ws-card ws-engineer">
@@ -391,33 +365,10 @@ export function EngineerWorkstation({
       />
 
       <div className="ws-status-strip">
-        <Readout
-          label="13.8 kV MAIN BUS A"
-          value={power.busEnergized ? `${power.busVoltageKV} kV · ${power.busFrequencyHz.toFixed(2)} Hz` : 'DEAD (0.0 kV)'}
-          status={power.busEnergized ? 'good' : 'bad'}
-        />
-        <Readout
-          label="LOAD / REACTIVE"
-          value={`${power.busEnergized ? power.totalLoadMW : armedDemand} MW · ${power.totalLoadMVAR} MVAR`}
-          status={armedDemand === 15 ? 'good' : armedDemand > 15 ? 'bad' : 'warn'}
-        />
-        <Readout
-          label="ISOLATION / GROUND"
-          value={power.earthSwitchClosed ? 'EARTHED' : power.lotoApplied ? 'LOTO LOCKED' : 'UNISOLATED'}
-          status={power.earthSwitchClosed ? 'good' : power.lotoApplied ? 'warn' : 'bad'}
-        />
-        <Readout
-          label="TURBINE GEN-1"
-          value={gen.running ? `${gen.governorRpm} RPM · Δf ${gen.slipHz >= 0 ? '+' : ''}${gen.slipHz.toFixed(2)}Hz` : 'OFFLINE'}
-          status={syncWindowReady ? 'good' : gen.running ? 'warn' : 'bad'}
-        />
+        {engineerReadouts(power).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.hospitalPowered && power.busEnergized && (
-        <div className="ws-complete">
-          MICROGRID ENERGIZED & SYNCHRONIZED — {power.busVoltageKV} kV @ {power.busFrequencyHz.toFixed(2)} Hz · {power.totalLoadMW} MW / {power.totalLoadMVAR} MVAR · Spinning Reserve {power.spinningReserveMW} MW.
-        </div>
-      )}
+      <CompleteBanner text={engineerCompleteText(crisis, power)} />
 
       <div className="ws-subhead">INTERACTIVE SUBSTATION SINGLE-LINE DIAGRAM (CLICK BREAKERS & SWITCHES DIRECTLY)</div>
       <div className="ws-mimic-wrap">
@@ -534,7 +485,7 @@ export function EngineerWorkstation({
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {(['A', 'B', 'C'] as const).map((ph) => {
               const v = power.phaseReadingsVac[ph];
               return (
@@ -641,14 +592,12 @@ export function TechnicianWorkstation({
   const [turbSpan, setTurbSpan] = useState('');
   const [ph4, setPh4] = useState('');
   const [ph7, setPh7] = useState('');
-  const [pumpIndex, setPumpIndex] = useState(50);
+  const [pumpIndex, setPumpIndex] = useState(() => simulation?.water?.pumps?.['P-204']?.targetFlowIndex ?? 50);
   const [doseLbs, setDoseLbs] = useState('');
   const [chemical, setChemical] = useState('hypochlorite');
 
   const water = simulation?.water;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('technician', targetId, operation, params);
-  };
+  const cmd = createSimCommand('technician', onSimCommand);
 
   if (!water) {
     return (
@@ -663,6 +612,7 @@ export function TechnicianWorkstation({
   const xv202 = water.valves['XV-202'];
   const xv305 = water.valves['XV-305'];
   const p204 = water.pumps['P-204'];
+  const latestSample = water.samples?.[water.samples.length - 1];
 
   return (
     <section className="ws-card ws-technician">
@@ -673,38 +623,16 @@ export function TechnicianWorkstation({
       />
 
       <div className="ws-status-strip">
-        <Readout
-          label="WTP FEEDER 52-WTP"
-          value={water.powered ? '13.8 kV ONLINE' : 'NO POWER (WAIT ENG)'}
-          status={water.powered ? 'good' : 'bad'}
-        />
-        <Readout
-          label="SCADA vs BENCH COND"
-          value={`${water.reportedRawConductivityUs} vs ${water.trueRawConductivityUs} µS`}
-          status={water.trueRawConductivityUs > 1000 ? 'bad' : 'good'}
-        />
-        <Readout
-          label="CLEARWELL KINETICS"
-          value={`${water.trueTurbidityNtu} NTU · ${water.trueChlorineMgL} mg/L`}
-          status={water.trueChlorineMgL >= 2.0 ? 'good' : 'warn'}
-        />
-        <Readout
-          label="QC RELEASE"
-          value={water.releaseAuthorized ? 'SIGNED / UNLOCKED' : 'QUARANTINED'}
-          status={water.releaseAuthorized ? 'good' : 'bad'}
-        />
+        {technicianReadouts(water).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.waterStatus === 'safe' && water.releaseAuthorized && xv305?.open && (
-        <div className="ws-complete">
-          POTABLE WATER CERTIFIED & ONLINE — Clearwell turbidity {water.trueTurbidityNtu} NTU, free Cl2 {water.trueChlorineMgL} mg/L, pH {water.truePh}. Distribution header XV-305 open.
-        </div>
-      )}
+      <CompleteBanner text={technicianCompleteText(crisis, water, xv305)} />
 
       <div className="ws-subhead">INTERACTIVE PLANT P&ID (CLICK VALVES TO ACTUATE · TUNE PUMP VFD)</div>
       <div className="ws-mimic-wrap">
         <svg className="ws-mimic-svg" viewBox="0 0 760 215" role="img" aria-label="Water Treatment Plant P&ID">
-          <text x="16" y="42" className="svg-lbl fault">RAW RIVER INTAKE (CONTAMINATED)</text>
+          <text x="16" y="36" className="svg-lbl fault">RAW INTAKE</text>
+          <text x="16" y="48" className="svg-lbl fault">(CONTAMINATED)</text>
           <line x1="20" y1="56" x2="115" y2="56" className="wire fault" />
           <g className="svg-clickable" onClick={() => !disabled && cmd('XV-101', 'SET_VALVE', { open: !xv101.open })}>
             <rect x="115" y="40" width="76" height="32" rx="4" className={`brk-box ${xv101.open ? 'closed fault' : 'open'}`} />
@@ -712,7 +640,8 @@ export function TechnicianWorkstation({
           </g>
           <line x1="191" y1="56" x2="275" y2="56" className={`wire ${xv101.open ? 'fault' : 'dead'}`} />
 
-          <text x="16" y="132" className="svg-lbl">CLEAN RESERVOIR BYPASS</text>
+          <text x="16" y="124" className="svg-lbl">CLEAN RESERVOIR</text>
+          <text x="16" y="136" className="svg-lbl">BYPASS</text>
           <line x1="20" y1="146" x2="115" y2="146" className="wire live" />
           <g className="svg-clickable" onClick={() => !disabled && cmd('XV-202', 'SET_VALVE', { open: !xv202.open })}>
             <rect x="115" y="130" width="76" height="32" rx="4" className={`brk-box ${xv202.open ? 'closed live' : 'open'}`} />
@@ -795,7 +724,9 @@ export function TechnicianWorkstation({
         <div className="ws-note">
           <strong>WTP-SOP-402 // EMERGENCY CHLORINATION & QA CALIBRATION MANUAL:</strong><br />
           • NIST 2-Point Bench Standards: Conductivity = 1413 &amp; 12880 µS/cm | Turbidity = 0.0 &amp; 20.0 NTU | pH = 4.00 &amp; 7.00.<br />
-          • Shock Disinfection Equation: Mass (lb) = (Clearwell Volume [2.50 MG] × 8.34 lb/gal × Target Dose [12.0 mg/L]) ÷ Stock Fraction (0.12 for 12% NaOCl).
+          • Shock Disinfection Equation: Mass (lb) = (Clearwell Volume [2.50 MG] × 8.34 lb/gal × Target Dose [12.0 mg/L]) ÷ Stock Fraction (0.12 for 12% NaOCl).<br />
+          • Finished-water release limits: turbidity ≤ 0.30 NTU, free chlorine 0.20–4.00 mg/L (US EPA MRDL 4.0), pH 6.5–8.5.<br />
+          • Acetic acid spill (UN 2789): keep raw intake XV-101 shut, confirm clean reservoir bypass XV-202, and verify pH before release.
         </div>
       )}
 
@@ -817,12 +748,17 @@ export function TechnicianWorkstation({
             <button type="button" className={`ws-chip-btn ${water.calibration.allCalibrated ? 'active' : ''}`} disabled={disabled || water.calibration.allCalibrated} onClick={() => cmd('LAB-BENCH', 'CALIBRATE_BENCH', { condLow: Number(condLow), condHigh: Number(condHigh), turbZero: Number(turbZero), turbSpan: Number(turbSpan), ph4: Number(ph4), ph7: Number(ph7) })}>2. CALIBRATE BENCH</button>
             <button type="button" className={`ws-chip-btn ${water.samples.length > 0 ? 'active' : ''}`} disabled={disabled || !water.custodyRecord.logged || !water.calibration.allCalibrated} onClick={() => cmd('GC-RW-041', 'COLLECT_AND_ANALYZE_RAW')}>3. ANALYZE RAW</button>
           </div>
+          {latestSample && (
+            <small style={{ color: '#9cb0bc' }}>
+              Raw sample {latestSample.id}: pH {Number(latestSample.ph).toFixed(2)} · turbidity {latestSample.turbidityNtu} NTU · conductivity {latestSample.conductivityUs} µS/cm · free Cl2 {latestSample.chlorineMgL} mg/L
+            </small>
+          )}
         </div>
 
         <div className="ws-operation-step">
           <div className="ws-subhead" style={{ border: 'none', padding: 0, margin: 0 }}>DISINFECTION SKID & RELEASE SIGN-OFF</div>
           <small style={{ color: '#9cb0bc' }}>
-            Target: 12.0 mg/L free Cl2 across 2.50 MG clearwell (consult Plant SOP if needed).
+            Shock dose: 12.0 mg/L free Cl2 across 2.50 MG clearwell (finished target 0.20–4.00 mg/L; consult Plant SOP).
           </small>
           <div style={{ display: 'flex', gap: 6 }}>
             <select value={chemical} onChange={(e) => setChemical(e.target.value)} disabled={disabled} style={{ flex: 1 }}>
@@ -859,7 +795,7 @@ export function TechnicianWorkstation({
 }
 
 // ============================================================================
-// 4. INCIDENT COMMANDER — LIVE GPS TRANSPONDERS, RADIO NET & ICS-209
+// 4. INCIDENT COMMANDER — LIVE GPS TRANSPONDERS, RADIO NET & SHELTER CENSUS
 // ============================================================================
 export function StrategistWorkstation({
   crisis,
@@ -874,9 +810,7 @@ export function StrategistWorkstation({
   const [shelterCount, setShelterCount] = useState('');
 
   const cmdState = simulation?.command;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('strategist', targetId, operation, params);
-  };
+  const cmd = createSimCommand('strategist', onSimCommand);
 
   if (!cmdState) {
     return (
@@ -898,37 +832,14 @@ export function StrategistWorkstation({
     <section className="ws-card ws-strategist">
       <PanelHead
         icon={<MapPinned size={19} />}
-        name="INCIDENT COMMAND // LIVE GPS TRANSPONDERS & ICS-209 ACCOUNTABILITY"
+        name="INCIDENT COMMAND // LIVE GPS TRANSPONDERS & SHELTER CENSUS ACCOUNTABILITY"
         sub="STRATEGIST · HYDROLOGY INTELLIGENCE, TRIAGE DISPATCH & FIELD RADIO"
       />
       <div className="ws-status-strip">
-        <Readout
-          label="COASTAL SURGE"
-          value={`${cmdState.floodStageFt.toFixed(2)} ft (+0.08/m)`}
-          status={cmdState.floodStageFt >= 4.5 ? 'bad' : 'warn'}
-        />
-        <Readout
-          label="NORTH RIDGE"
-          value={northSector?.roadPassable ? `PASSABLE (${northSector.floodDepthFt.toFixed(1)} ft)` : 'FLOODED'}
-          status={northSector?.roadPassable ? 'good' : 'bad'}
-        />
-        <Readout
-          label="SOUTH UNDERPASS"
-          value={`IMPASSABLE (${southSector?.floodDepthFt.toFixed(1) ?? '4.9'} ft)`}
-          status="bad"
-        />
-        <Readout
-          label="DISPATCH RADIO"
-          value={radioOnline ? 'CH-7 AES-256' : 'COMPROMISED'}
-          status={radioOnline ? 'good' : 'bad'}
-        />
+        {strategistReadouts(cmdState, radioOnline).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.evacuationStatus === 'complete' && (
-        <div className="ws-complete">
-          EVACUATION ACCOUNTED FOR — {cmdState.reconciledEvacuees}/49 high-priority evacuees reconciled at North Ridge Shelter over authenticated AES-256 radio.
-        </div>
-      )}
+      <CompleteBanner text={strategistCompleteText(crisis, cmdState)} />
 
       {!telemetryTrusted && (
         <p className="ws-note warning">
@@ -948,7 +859,7 @@ export function StrategistWorkstation({
           <div className="ws-map-zone clinic">
             <span>CRITICAL MEDICAL · {simulation?.power.busEnergized ? 'GRID POWERED' : 'BACKUP FUEL'}</span>
             <b>DIALYSIS CLINIC</b>
-            <small>18 patients · urgent transfer</small>
+            <small>18 evacuees · urgent transfer</small>
             <button
               type="button"
               className="ws-secondary-action"
@@ -986,7 +897,7 @@ export function StrategistWorkstation({
           <div className="ws-map-zone general">
             <span>GENERAL POPULATION · SHELTERED IN PLACE</span>
             <b>COASTAL RESIDENTIAL ZONE</b>
-            <small>240 ambulatory residents</small>
+            <small>25 registered transport requests · rest sheltered in place</small>
             <button
               type="button"
               className="ws-secondary-action"
@@ -1008,8 +919,8 @@ export function StrategistWorkstation({
             <small>Occupancy: {cmdState.shelterOccupancy} / {cmdState.shelterCapacityTotal} · Reconciled: {cmdState.reconciledEvacuees}/49</small>
           </div>
 
-          <div className="ws-map-label blocked-label">SOUTH UNDERPASS / FLOODED (4.9 ft)</div>
-          <div className="ws-map-label ridge-label">NORTH RIDGE ROAD / OPEN (0.6 ft)</div>
+          <div className="ws-map-label blocked-label">SOUTH UNDERPASS / {southSector?.roadPassable ? 'PASSABLE' : 'FLOODED'} ({southSector?.floodDepthFt?.toFixed(1) ?? '--'} ft)</div>
+          <div className="ws-map-label ridge-label">NORTH RIDGE ROAD / {northSector?.roadPassable ? 'PASSABLE' : 'FLOODED'} ({northSector?.floodDepthFt?.toFixed(1) ?? '--'} ft)</div>
         </div>
       </div>
 
@@ -1024,7 +935,7 @@ export function StrategistWorkstation({
           onClick={() => setSelectedRoute('NORTH_RIDGE')}
           disabled={disabled}
         >
-          <Route size={15} /> NORTH RIDGE ROAD / PASSABLE
+          <Route size={15} /> NORTH RIDGE ROAD / {northSector?.roadPassable ? 'PASSABLE' : 'FLOODED'}
         </button>
         <button
           type="button"
@@ -1032,7 +943,7 @@ export function StrategistWorkstation({
           onClick={() => setSelectedRoute('SOUTH_UNDERPASS')}
           disabled={disabled}
         >
-          <Waves size={15} /> SOUTH UNDERPASS / FLOODED
+          <Waves size={15} /> SOUTH UNDERPASS / {southSector?.roadPassable ? 'PASSABLE' : 'FLOODED'}
         </button>
       </div>
 
@@ -1046,16 +957,16 @@ export function StrategistWorkstation({
           return (
             <div key={unit.id} className="ws-operation-step">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <b>{unit.label}</b>
+                <b>{unit.label} · {unit.capacity} SEATS</b>
                 <span style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: '#00cfe8' }}>
                   GPS {unit.lat.toFixed(4)}°N, {Math.abs(unit.lon).toFixed(4)}°W · FUEL {unit.fuelPct}%
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: '0.82rem', color: '#9cb0bc' }}>
                 Status: <strong>{unit.status}</strong>
-                {unit.etaSec > 0 ? ` (ETA ${unit.etaSec}s)` : ''}
-                {unit.assignedFacilityId ? ` · Target: ${unit.assignedFacilityId}` : ''}
-                {unit.patientsLoaded > 0 ? ` · ${unit.patientsLoaded} aboard` : ''}
+                {unit.etaSec > 0 ? ` (ETA ${String(Math.floor(unit.etaSec / 60)).padStart(2, '0')}:${String(unit.etaSec % 60).padStart(2, '0')})` : ''}
+                {unit.assignedFacilityId ? ` · Target: ${FACILITY_NAMES[unit.assignedFacilityId] ?? unit.assignedFacilityId}` : ''}
+                {unit.patientsLoaded > 0 ? ` · ${unit.patientsLoaded} evacuees aboard` : ''}
               </p>
               {unit.status === 'STAGED' && (
                 <button
@@ -1074,7 +985,7 @@ export function StrategistWorkstation({
                   onClick={() => cmd(unit.id, 'ORDER_SHELTER_RETURN')}
                   disabled={disabled}
                 >
-                  ORDER RTB TO NORTH RIDGE SHELTER ({unit.patientsLoaded} PATIENTS)
+                  ORDER RTB TO NORTH RIDGE SHELTER ({unit.patientsLoaded} EVACUEES)
                 </button>
               )}
             </div>
@@ -1094,7 +1005,7 @@ export function StrategistWorkstation({
 
       {cmdState.reconciledEvacuees > 0 && (
         <>
-          <div className="ws-subhead">03 / ICS-209 SHELTER INTAKE & RADIO ACCOUNTABILITY RECONCILIATION</div>
+          <div className="ws-subhead">03 / SHELTER CENSUS & RADIO ACCOUNTABILITY (ICS-214 ACTIVITY LOG)</div>
           <div className="ws-lab-controls three">
             <label>
               Dialysis clinic transfer count
@@ -1119,7 +1030,7 @@ export function StrategistWorkstation({
               />
             </label>
             <label>
-              Total shelter intake log
+              Total transfer count (clinic + care home)
               <input
                 type="number"
                 min="0"
@@ -1142,7 +1053,7 @@ export function StrategistWorkstation({
               })
             }
           >
-            SIGN ICS-209 & CLOSE EVACUATION ({cmdState.reconciledEvacuees}/49 AT SHELTER)
+            CERTIFY SHELTER CENSUS & CLOSE EVACUATION ({cmdState.reconciledEvacuees}/49 AT SHELTER)
           </button>
         </>
       )}

@@ -129,7 +129,7 @@ not in the repository files. See `PATCH-NOTES-PHASE-9.md`.
 
 - `gulf_coast_cascade` — Gulf Coast Cascade Failure (flagship exercise).
 - `substation_intrusion` — cyber-physical intrusion with degraded generation.
-- `chemical_spill_blackout` — hazmat release with a substation lockout.
+- `chemical_spill_blackout` — acetic acid rail spill with a faulted utility feeder.
 
 The unit lead selects the scenario in the lobby. `start_operation` also
 accepts an optional `durationSec` (1–7200 seconds) for short drills; the
@@ -164,6 +164,34 @@ When an exercise finalizes, either by meeting all objectives or by response
 window expiry, the server stops the room tick timer. `GET /api/operation/status`
 returns `{ activeRooms, activeSimulationTimers }` for health checks and smoke
 tests.
+
+## Save and resume
+
+Exercises save automatically on the server after each state change and each
+simulation tick. The saved state includes the clock, workstation state,
+recorded actions, injects, player seats, and the after-action report when the
+exercise is complete.
+
+- In an active or completed exercise, **Save & leave** keeps the player's seat
+  and returns to the main menu. When that was the last connected player, the
+  simulation pauses so the state stays the same.
+- The main menu lists saved exercises with the scenario, channel, callsign,
+  role, status, and elapsed time. **Resume exercise** restores the saved state.
+  If the player was still connected to another exercise, that old room is
+  disconnected, saved, and stopped before the new one opens.
+- **Discard** removes a saved exercise from this player's list. If no players
+  remain in the saved room, the server also deletes the saved room file and
+  stops its tick timer.
+- Closing the browser tab or desktop window does not discard the exercise. An
+  open browser tab reconnects automatically on reload. In the desktop app,
+  saved exercise credentials are kept in the app's user data folder so they
+  survive the app restart even though the local port changes.
+- In a multiplayer room, other connected players keep working while one player
+  is away. A returning player resumes the same seat and role.
+- Saved room files use the desktop app's `userData/exercises` folder. The local
+  API server uses `OPERATIONS_DATA_DIR` when set, or
+  `.blackout-protocol-data/` under the working directory. Files are written
+  atomically with owner-only permissions.
 
 ## Exercise evaluation
 
@@ -214,3 +242,26 @@ for optional Windows code signing.
 
 Each script exits non-zero on a failed assertion. Run them one at a time with
 `node scripts/<name>.mjs` if needed.
+
+## Browser test
+
+Install Chromium once for Playwright, then run the browser test:
+
+```bash
+npx playwright install chromium
+npm run test:browser
+```
+
+The command rebuilds the desktop UI and server bundles, starts its own server
+on a free port, and opens real browser contexts. It plays one full solo Gulf
+Coast exercise, one full two-player exercise, and one full solo exercise in
+the first-person field view. It checks console switching, hold controls for
+all four field roles, the field step guide, inline command feedback, breaker and
+valve toggles, unsent draft marks with reset-to-live, the field sound toggle,
+retention of unsent field input across role and view switches and across save
+and resume, draft cleanup when a saved exercise is discarded, workstation
+layout at 1280 px, 681 px, and phone width of 390 px,
+restored systems, matching after-action reports on both clients, and save and
+resume for a solo exercise and for a player who leaves a two-player exercise. It does not need the smoke
+test server on port 3001. Run `node scripts/browser-test.mjs` directly after a
+desktop build to skip the rebuild.

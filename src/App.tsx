@@ -4,10 +4,12 @@ import { io, type Socket } from 'socket.io-client';
 import { useLocation, useParams, Route, Switch, Router as WouterRouter } from 'wouter';
 import {
   Activity, ArrowLeft, Bolt, Check, ChevronRight,
-  Copy, DoorOpen, Info, LockKeyhole, Radio, Settings2, ShieldAlert, ShieldCheck,
+  Copy, DoorOpen, Info, LockKeyhole, Radio, RotateCcw, Settings2, ShieldAlert, ShieldCheck,
   Signal, Users, X, Zap,
 } from 'lucide-react';
 import MissionScreen from './MissionScreen';
+import { clearFieldDrafts, fieldDraftStorageKey } from './workstation-shared';
+import { ClassroomNetworkGraphic, GridMapImage, ScenarioImage } from './graphics';
 import type {
   OperationConfig,
   OperationRole,
@@ -67,6 +69,19 @@ function Toaster() {
 type SetupAck = { ok: true; room: RoomState; playerId: string; reconnectToken: string } | { ok: false; error: string };
 type RoomAck = { ok: true; room: RoomState } | { ok: false; error: string };
 type StoredSession = { roomCode: string; playerId: string; reconnectToken: string; playerName: string };
+type SavedExercise = {
+  roomCode: string;
+  playerId: string;
+  reconnectToken: string;
+  playerName: string;
+  mode: 'multiplayer' | 'solo';
+  scenarioId: ScenarioId;
+  phase: 'active' | 'complete';
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  roleId: OperationRole['id'] | null;
+  savedAt: number;
+};
 type DesktopLanAddress = {
   interfaceName: string;
   address: string;
@@ -88,6 +103,8 @@ type DesktopBridge = {
   getNetworkStatus: () => Promise<DesktopNetworkStatus>;
   setLanMode: (enabled: boolean) => Promise<DesktopNetworkStatus>;
   restartApp: () => Promise<{ ok: boolean }>;
+  getSavedExercises?: () => unknown;
+  setSavedExercises?: (exercises: SavedExercise[]) => boolean;
 };
 declare global {
   interface Window {
@@ -106,6 +123,9 @@ type GameContextValue = {
   healthLoading: boolean;
   healthError: boolean;
   restoringSession: boolean;
+  savedExercises: SavedExercise[];
+  resumeExercise: (entry: SavedExercise) => Promise<RoomState>;
+  discardExercise: (entry: SavedExercise) => Promise<void>;
   error: string;
   setError: (message: string) => void;
   setupRoom: (event: 'create_room' | 'join_room' | 'join_solo', payload: Record<string, unknown>) => Promise<RoomState>;
@@ -114,6 +134,8 @@ type GameContextValue = {
 };
 const queryClient = new QueryClient();
 const SESSION_KEY = 'blackout-protocol-session';
+const SAVED_EXERCISES_KEY = 'blackout-protocol-saved-exercises';
+const MAX_SAVED_EXERCISES = 20;
 const GameContext = createContext<GameContextValue | null>(null);
 
 function useGetOperationConfig() {
@@ -160,6 +182,115 @@ function readSession(): StoredSession | null {
   }
 }
 
+const SAVED_ROLE_IDS: Array<OperationRole['id']> = ['hacker', 'engineer', 'technician', 'strategist', 'controller'];
+
+function sanitizeSavedExercise(raw: unknown): SavedExercise | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string).trim() : '');
+  const roomCode = text('roomCode').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const playerId = text('playerId').slice(0, 80);
+  const reconnectToken = text('reconnectToken').slice(0, 128);
+  const scenarioId = text('scenarioId') as ScenarioId;
+  const mode = value.mode === 'solo' || value.mode === 'multiplayer' ? value.mode : null;
+  if (!roomCode || !playerId || !reconnectToken || !mode || !scenarioId) return null;
+  const seconds = (key: string) => (Number.isFinite(Number(value[key])) ? Math.max(0, Math.floor(Number(value[key]))) : 0);
+  return {
+    roomCode,
+    playerId,
+    reconnectToken,
+    playerName: text('playerName').slice(0, 48) || 'Responder',
+    mode,
+    scenarioId,
+    phase: value.phase === 'complete' ? 'complete' : 'active',
+    elapsedSeconds: seconds('elapsedSeconds'),
+    remainingSeconds: seconds('remainingSeconds'),
+    roleId: SAVED_ROLE_IDS.includes(value.roleId as OperationRole['id']) ? (value.roleId as OperationRole['id']) : null,
+    savedAt: seconds('savedAt'),
+  };
+}
+
+function withoutSavedExercise(list: SavedExercise[], roomCode: string, playerId: string): SavedExercise[] {
+  return list.filter((item) => !(item.roomCode === roomCode && item.playerId === playerId));
+}
+
+function mergeSavedExercises(lists: SavedExercise[][]): SavedExercise[] {
+  const byKey = new Map<string, SavedExercise>();
+  for (const list of lists) {
+    for (const entry of list) {
+      const key = `${entry.roomCode}:${entry.playerId}`;
+      const existing = byKey.get(key);
+      if (!existing || entry.savedAt >= existing.savedAt) byKey.set(key, entry);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => b.savedAt - a.savedAt).slice(0, MAX_SAVED_EXERCISES);
+}
+
+function readSavedExercises(): SavedExercise[] {
+  let local: SavedExercise[] = [];
+  try {
+    const raw = localStorage.getItem(SAVED_EXERCISES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      local = parsed.map(sanitizeSavedExercise).filter((entry): entry is SavedExercise => entry !== null);
+    }
+  } catch {
+    // Ignore unreadable local data.
+  }
+  let desktop: SavedExercise[] = [];
+  try {
+    const raw = window.blackoutDesktop?.getSavedExercises?.();
+    if (Array.isArray(raw)) {
+      desktop = raw.map(sanitizeSavedExercise).filter((entry): entry is SavedExercise => entry !== null);
+    }
+  } catch {
+    // The desktop store is optional.
+  }
+  return mergeSavedExercises([local, desktop]);
+}
+
+function writeSavedExercises(list: SavedExercise[]): SavedExercise[] {
+  const normalized = mergeSavedExercises([list]);
+  try {
+    localStorage.setItem(SAVED_EXERCISES_KEY, JSON.stringify(normalized));
+  } catch {
+    // Local storage may be unavailable.
+  }
+  try {
+    window.blackoutDesktop?.setSavedExercises?.(normalized);
+  } catch {
+    // The desktop store is optional.
+  }
+  return normalized;
+}
+
+function upsertSavedExercise(list: SavedExercise[], room: RoomState, session: StoredSession): SavedExercise[] {
+  if (!room.mission) return list;
+  const self = room.players.find((player) => player.id === session.playerId);
+  const entry: SavedExercise = {
+    roomCode: room.roomCode,
+    playerId: session.playerId,
+    reconnectToken: session.reconnectToken,
+    playerName: self?.name ?? session.playerName,
+    mode: room.mode,
+    scenarioId: room.mission.scenarioId,
+    phase: room.mission.phase,
+    elapsedSeconds: room.mission.elapsedSeconds,
+    remainingSeconds: room.mission.remainingSeconds,
+    roleId: self?.roleId ?? null,
+    savedAt: Date.now(),
+  };
+  const remaining = list.filter((item) => !(item.roomCode === entry.roomCode && item.playerId === entry.playerId));
+  return mergeSavedExercises([[entry, ...remaining]]);
+}
+
+function formatSavedClock(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
 function GameProvider({ children }: { children: ReactNode }) {
   const { data: config, isLoading: configLoading, isError: configError } = useGetOperationConfig();
   const { data: health, isLoading: healthLoading, isError: healthError } = useHealthCheck();
@@ -169,17 +300,36 @@ function GameProvider({ children }: { children: ReactNode }) {
   const [playerId, setPlayerId] = useState('');
   const [error, setError] = useState('');
   const [restoringSession, setRestoringSession] = useState(() => !!readSession());
+  const [savedExercises, setSavedExercises] = useState<SavedExercise[]>(() => readSavedExercises());
   const [location, setLocation] = useLocation();
   const activeRoomRef = useRef<RoomState | null>(null);
   const connectedRef = useRef(false);
   const locationRef = useRef(location);
+  const savedExercisesRef = useRef<SavedExercise[]>(savedExercises);
   activeRoomRef.current = room;
   connectedRef.current = connected;
   locationRef.current = location;
 
+  const updateSavedExercises = useCallback((next: SavedExercise[]) => {
+    const normalized = writeSavedExercises(next);
+    savedExercisesRef.current = normalized;
+    setSavedExercises(normalized);
+  }, []);
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem(SESSION_KEY);
+    setRoom(null);
+    setPlayerId('');
+  }, []);
+
+  const recordSavedExercise = useCallback((roomState: RoomState, session: StoredSession) => {
+    if (!roomState.mission) return;
+    updateSavedExercises(upsertSavedExercise(savedExercisesRef.current, roomState, session));
+  }, [updateSavedExercises]);
+
   const applySession = useCallback((ack: Extract<SetupAck, { ok: true }>) => {
     const prior = readSession();
-    const session = {
+    const session: StoredSession = {
       roomCode: ack.room.roomCode,
       playerId: ack.playerId,
       reconnectToken: ack.reconnectToken,
@@ -190,8 +340,9 @@ function GameProvider({ children }: { children: ReactNode }) {
     setRoom(ack.room);
     setError('');
     setRestoringSession(false);
+    if (ack.room.mission) recordSavedExercise(ack.room, session);
     if (locationRef.current !== `/lobby/${ack.room.roomCode}`) setLocation(`/lobby/${ack.room.roomCode}`);
-  }, [setLocation]);
+  }, [recordSavedExercise, setLocation]);
 
   useEffect(() => {
     const client = io(window.location.origin, { path: '/socket.io', reconnection: true });
@@ -213,9 +364,8 @@ function GameProvider({ children }: { children: ReactNode }) {
         if (ack?.ok) applySession(ack);
         else {
           setError(ack?.error || 'Reconnection could not be completed.');
-          localStorage.removeItem(SESSION_KEY);
-          setRoom(null);
-          setPlayerId('');
+          clearSession();
+          updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, session.roomCode, session.playerId));
         }
         setRestoringSession(false);
       });
@@ -225,7 +375,10 @@ function GameProvider({ children }: { children: ReactNode }) {
       if (!incoming || typeof incoming.roomCode !== 'string') return;
       const active = activeRoomRef.current;
       const session = readSession();
-      if (incoming.roomCode === active?.roomCode || incoming.roomCode === session?.roomCode) setRoom(incoming);
+      if (incoming.roomCode === active?.roomCode || incoming.roomCode === session?.roomCode) {
+        setRoom(incoming);
+        if (session && incoming.roomCode === session.roomCode) recordSavedExercise(incoming, session);
+      }
     };
     client.on('connect', onConnect);
     client.on('disconnect', onDisconnect);
@@ -236,7 +389,7 @@ function GameProvider({ children }: { children: ReactNode }) {
       client.off('room_update', onRoomUpdate);
       client.disconnect();
     };
-  }, [applySession]);
+  }, [applySession, clearSession, recordSavedExercise, updateSavedExercises]);
 
   const setupRoom = useCallback((event: 'create_room' | 'join_room' | 'join_solo', payload: Record<string, unknown>) => {
     return new Promise<RoomState>((resolve, reject) => {
@@ -258,20 +411,22 @@ function GameProvider({ children }: { children: ReactNode }) {
           return;
         }
         const name = typeof payload.playerName === 'string' ? payload.playerName : 'Responder';
-        localStorage.setItem(SESSION_KEY, JSON.stringify({
+        const session: StoredSession = {
           roomCode: ack.room.roomCode,
           playerId: ack.playerId,
           reconnectToken: ack.reconnectToken,
           playerName: name,
-        } satisfies StoredSession));
+        };
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
         setPlayerId(ack.playerId);
         setRoom(ack.room);
         setError('');
+        if (ack.room.mission) recordSavedExercise(ack.room, session);
         resolve(ack.room);
         setLocation(`/lobby/${ack.room.roomCode}`);
       });
     });
-  }, [socket, setLocation]);
+  }, [socket, setLocation, recordSavedExercise]);
 
   const emitRoomAction = useCallback((event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', payload: Record<string, unknown>) => {
     return new Promise<RoomState | null>((resolve, reject) => {
@@ -285,6 +440,11 @@ function GameProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (event === 'leave_room') {
+          const currentRoom = activeRoomRef.current;
+          const session = readSession();
+          if (currentRoom?.mission && session && currentRoom.roomCode === session.roomCode) {
+            recordSavedExercise(currentRoom, session);
+          }
           setRoom(null);
           setPlayerId('');
           localStorage.removeItem(SESSION_KEY);
@@ -297,18 +457,78 @@ function GameProvider({ children }: { children: ReactNode }) {
         resolve(ack.room);
       });
     });
-  }, [socket, setLocation]);
+  }, [socket, setLocation, recordSavedExercise]);
 
-  const clearSession = useCallback(() => {
-    localStorage.removeItem(SESSION_KEY);
-    setRoom(null);
-    setPlayerId('');
-  }, []);
+  const discardExercise = useCallback((entry: SavedExercise) => {
+    return new Promise<void>((resolve, reject) => {
+      if (!socket || !connectedRef.current) {
+        reject(new Error('Connection unavailable. Reconnect to command before continuing.'));
+        return;
+      }
+      socket.emit('discard_exercise', {
+        roomCode: entry.roomCode,
+        playerId: entry.playerId,
+        reconnectToken: entry.reconnectToken,
+      }, (ack: { ok: true } | { ok: false; error: string }) => {
+        updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, entry.roomCode, entry.playerId));
+        if (!ack?.ok) {
+          reject(new Error(ack?.error || 'Saved exercise could not be discarded.'));
+          return;
+        }
+        clearFieldDrafts(fieldDraftStorageKey(entry.roomCode, entry.playerName));
+        const session = readSession();
+        if (session && session.roomCode === entry.roomCode && session.playerId === entry.playerId) {
+          clearSession();
+        }
+        resolve();
+      });
+    });
+  }, [socket, clearSession, updateSavedExercises]);
+
+  const resumeExercise = useCallback((entry: SavedExercise) => {
+    return new Promise<RoomState>((resolve, reject) => {
+      if (!socket || !connectedRef.current) {
+        reject(new Error('Connection unavailable. Reconnect to command before continuing.'));
+        return;
+      }
+      const currentRoom = activeRoomRef.current;
+      const currentSession = readSession();
+      if (currentRoom?.mission && currentRoom.roomCode !== entry.roomCode && currentSession?.roomCode === currentRoom.roomCode) {
+        recordSavedExercise(currentRoom, currentSession);
+      }
+      socket.emit('reconnect_player', {
+        roomCode: entry.roomCode,
+        playerId: entry.playerId,
+        reconnectToken: entry.reconnectToken,
+      }, (ack: SetupAck) => {
+        if (!ack?.ok) {
+          updateSavedExercises(withoutSavedExercise(savedExercisesRef.current, entry.roomCode, entry.playerId));
+          reject(new Error(ack?.error || 'Saved exercise could not be resumed.'));
+          return;
+        }
+        const self = ack.room.players.find((player) => player.id === ack.playerId);
+        const session: StoredSession = {
+          roomCode: ack.room.roomCode,
+          playerId: ack.playerId,
+          reconnectToken: ack.reconnectToken,
+          playerName: self?.name ?? entry.playerName,
+        };
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+        setPlayerId(ack.playerId);
+        setRoom(ack.room);
+        setError('');
+        if (ack.room.mission) recordSavedExercise(ack.room, session);
+        setLocation(`/lobby/${ack.room.roomCode}`);
+        resolve(ack.room);
+      });
+    });
+  }, [socket, setLocation, recordSavedExercise, updateSavedExercises]);
 
   const value = useMemo<GameContextValue>(() => ({
     socket, connected, room, playerId, config, configLoading, configError, health, healthLoading, healthError, restoringSession,
+    savedExercises, resumeExercise, discardExercise,
     error, setError, setupRoom, emitRoomAction, clearSession,
-  }), [socket, connected, room, playerId, config, configLoading, configError, health, healthLoading, healthError, restoringSession, error, setupRoom, emitRoomAction, clearSession]);
+  }), [socket, connected, room, playerId, config, configLoading, configError, health, healthLoading, healthError, restoringSession, savedExercises, resumeExercise, discardExercise, error, setupRoom, emitRoomAction, clearSession]);
 
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
 }
@@ -343,6 +563,34 @@ function MainMenu() {
   const [capacity, setCapacity] = useState(4);
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resumeError, setResumeError] = useState('');
+  const [resumingKey, setResumingKey] = useState('');
+  const [discardingKey, setDiscardingKey] = useState('');
+  const resumeSavedExercise = async (entry: SavedExercise) => {
+    const key = `${entry.roomCode}:${entry.playerId}`;
+    setResumeError('');
+    setResumingKey(key);
+    try {
+      await game.resumeExercise(entry);
+      setDialog(null);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : 'Saved exercise could not be resumed.');
+    } finally {
+      setResumingKey('');
+    }
+  };
+  const discardSavedExercise = async (entry: SavedExercise) => {
+    const key = `${entry.roomCode}:${entry.playerId}`;
+    setResumeError('');
+    setDiscardingKey(key);
+    try {
+      await game.discardExercise(entry);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : 'Saved exercise could not be discarded.');
+    } finally {
+      setDiscardingKey('');
+    }
+  };
   const openDialog = (name: DialogName) => {
     setFormError('');
     setDialog(name);
@@ -380,11 +628,12 @@ function MainMenu() {
           <p className="hero-desc">A city-wide power failure has severed critical infrastructure. Assemble a response unit, assign your specialists, and bring the system back online.</p>
           <div className="hero-note"><ShieldAlert size={16} /> Incident level <strong style={{ color: '#d95760', fontWeight: 600 }}>critical</strong><span>—</span> coordination required</div>
         </div>
-        <div className="city-panel" aria-label="Schematic of a city infrastructure network">
-          <div className="city-map"><div className="map-route" /><i className="map-node n1" /><i className="map-node n2" /><i className="map-node n3" /></div>
-          <span className="map-label l1">GRID SCHEMATIC // LIVE</span><span className="map-coords">40°42'51.2"N / 74°00'21.8"W</span>
+        <div className="city-panel" role="img" aria-label="Aerial night view of a city power grid with a hospital complex, live cyan feeders, and one faulted sector in red">
+          <GridMapImage />
+          <span className="map-label">GRID SCHEMATIC // LIVE</span>
+          <span className="map-coords">40°42'51.2"N / 74°00'21.8"W</span>
+          <span className="map-signal"><i />SIGNAL UNSTABLE</span>
           <div className="map-caption"><i /> NORTH GRID / POWER LOSS <span style={{ color: '#71838b' }}>— 63% OFFLINE</span></div>
-          <span className="map-label l2">SIGNAL UNSTABLE</span>
         </div>
       </section>
 
@@ -407,6 +656,63 @@ function MainMenu() {
           <button className="card-trigger" aria-label="Run solo response" data-testid="button-start-solo" onClick={() => openDialog('solo')} disabled={!configReady || busy} />
         </div>
       </section>
+      {resumeError && <div className="status-banner error" style={{ marginTop: 16 }} data-testid="text-resume-error"><ShieldAlert size={15} />{resumeError}</div>}
+      {game.savedExercises.length > 0 && (
+        <section className="saved-exercises" aria-label="Saved exercises" data-testid="saved-exercises">
+          <div className="saved-exercises-head">
+            <div>
+              <div className="eyebrow">Continue / saved on this station</div>
+              <h2>Saved exercises</h2>
+            </div>
+            <span className="capacity">{game.savedExercises.length} SAVED</span>
+          </div>
+          <div className="saved-exercise-list">
+            {game.savedExercises.map((entry) => {
+              const scenarioName = game.config?.scenarios.find((scenario) => scenario.id === entry.scenarioId)?.name ?? entry.scenarioId.replace(/_/g, ' ');
+              const roleName = entry.roleId ? game.config?.roles.find((role) => role.id === entry.roleId)?.name ?? entry.roleId : 'Role unassigned';
+              const totalSeconds = entry.elapsedSeconds + entry.remainingSeconds;
+              const key = `${entry.roomCode}:${entry.playerId}`;
+              return (
+                <article className="saved-exercise-row" key={key} data-testid={`saved-exercise-${entry.roomCode}`}>
+                  <div className="saved-exercise-copy">
+                    <div className="saved-exercise-meta">
+                      <span>{entry.mode === 'solo' ? 'Solo' : 'Multiplayer'}</span>
+                      <span>{entry.phase === 'complete' ? 'Complete · AAR ready' : 'In progress'}</span>
+                      <span>Channel {entry.roomCode}</span>
+                    </div>
+                    <h3>{scenarioName}</h3>
+                    <p>{entry.playerName} · {roleName}</p>
+                    <div className="saved-exercise-clock">
+                      {formatSavedClock(entry.elapsedSeconds)} / {formatSavedClock(totalSeconds)} elapsed
+                    </div>
+                  </div>
+                  <div className="saved-exercise-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      data-testid={`button-resume-exercise-${entry.roomCode}`}
+                      onClick={() => void resumeSavedExercise(entry)}
+                      disabled={!game.connected || resumingKey === key || discardingKey === key}
+                    >
+                      <RotateCcw size={15} />
+                      {resumingKey === key ? 'Resuming…' : 'Resume exercise'}
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      data-testid={`button-discard-exercise-${entry.roomCode}`}
+                      onClick={() => void discardSavedExercise(entry)}
+                      disabled={!game.connected || discardingKey === key || resumingKey === key}
+                    >
+                      {discardingKey === key ? 'Discarding…' : 'Discard'}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <footer className="footer-line">
         <span>Coordination makes the difference.</span>
         <div className="footer-links">
@@ -534,6 +840,7 @@ function SettingsPanel() {
         </div>
         {network && <button type="button" className={`segment ${network.configured ? 'active' : ''}`} aria-pressed={network.configured} data-testid="toggle-classroom-network" disabled={networkBusy} onClick={() => void applyLanMode(!network.configured)}>{networkBusy ? 'SAVING' : network.configured ? 'ON' : 'OFF'}</button>}
       </div>
+      {network && <ClassroomNetworkGraphic lanEnabled={network.lanEnabled} />}
       {network?.lanEnabled && <>
         <div className="field-label">Classroom addresses</div>
         {(network.lanAddresses ?? []).length > 0 ? (
@@ -598,14 +905,20 @@ function LobbyPage() {
 
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
-  const runAction = async (event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room', extra: Record<string, unknown> = {}) => {
-    if (!room) return;
+  const runAction = async (
+    event: 'select_role' | 'start_operation' | 'sim_command' | 'controller_inject' | 'leave_room',
+    extra: Record<string, unknown> = {},
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!room) return { ok: false, error: 'No active channel.' };
     setActionError('');
     setBusyAction(event);
     try {
       await game.emitRoomAction(event, { roomCode: room.roomCode, playerId: game.playerId, ...extra });
+      return { ok: true };
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to complete request.');
+      const message = err instanceof Error ? err.message : 'Unable to complete request.';
+      setActionError(message);
+      return { ok: false, error: message };
     } finally {
       setBusyAction('');
     }
@@ -638,7 +951,7 @@ function LobbyPage() {
       actionPending={busyAction === 'sim_command' || busyAction === 'controller_inject'}
       actionError={actionError}
       onSimCommand={(workstation, targetId, operation, params) =>
-        void runAction('sim_command', { workstation, targetId, operation, params })
+        runAction('sim_command', { workstation, targetId, operation, params })
       }
       onControllerInject={(payload) => void runAction('controller_inject', payload)}
       onLeave={() => {
@@ -718,14 +1031,17 @@ function LobbyPage() {
                   return <button
                     key={scenario.id}
                     type="button"
-                    className={`role-option ${selected ? 'selected' : ''}`}
+                    className={`role-option scenario-option ${selected ? 'selected' : ''}`}
                     data-testid={`button-select-scenario-${scenario.id}`}
                     disabled={!isHost || !!busyAction}
                     onClick={() => setScenarioId(scenario.id)}
                   >
-                    <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
-                    <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
-                    <div className="role-capability">{scenario.summary}</div>
+                    <div className="scenario-thumb"><ScenarioImage id={scenario.id} /></div>
+                    <div className="scenario-copy">
+                      <div className="role-name">{scenario.name}<span className="role-state">{selected ? 'SELECTED' : scenario.level.toUpperCase()}</span></div>
+                      <div className="role-specialty">{scenario.durationMinutes}-minute response window</div>
+                      <div className="role-capability">{scenario.summary}</div>
+                    </div>
                   </button>;
                 })}
               </div>

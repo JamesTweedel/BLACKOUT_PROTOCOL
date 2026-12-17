@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import path from "node:path";
 import { Server as SocketServer } from "socket.io";
 import app from "./app";
 import { logger } from "./lib/logger";
@@ -23,7 +24,11 @@ const io = new SocketServer(server, {
   path: "/socket.io",
   cors: { origin: "*" },
 });
-registerOperationHandlers(io);
+const configuredDataDir = process.env["OPERATIONS_DATA_DIR"];
+const dataDir = configuredDataDir
+  ? path.resolve(configuredDataDir)
+  : path.resolve(process.cwd(), ".blackout-protocol-data");
+registerOperationHandlers(io, { dataDir });
 
 server.listen(port, () => {
   logger.info({ port }, "Server listening");
