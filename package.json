@@ -18,7 +18,8 @@
     "package:desktop": "npm run build:desktop && electron-builder --dir",
     "dist:desktop": "npm run build:desktop && electron-builder",
     "test:desktop": "node --test desktop/server.test.cjs",
-    "smoke": "node scripts/smoke-multiplayer.mjs && node scripts/smoke-scenarios.mjs && node scripts/smoke-controller.mjs"
+    "smoke": "node scripts/smoke-multiplayer.mjs && node scripts/smoke-scenarios.mjs && node scripts/smoke-controller.mjs",
+    "test:browser": "npm run build:desktop && node scripts/browser-test.mjs"
   },
   "dependencies": {
     "socket.io": "^4.8.4"
@@ -34,6 +35,7 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.8",
     "lucide-react": "^0.475.0",
+    "playwright": "^1.66.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "socket.io-client": "^4.8.1",

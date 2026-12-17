@@ -214,3 +214,20 @@ for optional Windows code signing.
 
 Each script exits non-zero on a failed assertion. Run them one at a time with
 `node scripts/<name>.mjs` if needed.
+
+## Browser test
+
+Install Chromium once for Playwright, then run the browser test:
+
+```bash
+npx playwright install chromium
+npm run test:browser
+```
+
+The command rebuilds the desktop UI and server bundles, starts its own server
+on a free port, and opens real browser contexts. It plays one full solo Gulf
+Coast exercise and one full two-player exercise through the workstations. It
+checks console switching, workstation layout at 1280 px and 681 px, restored
+systems, and matching after-action reports on both clients. It does not need
+the smoke test server on port 3001. Run `node scripts/browser-test.mjs` directly
+after a desktop build to skip the rebuild.
