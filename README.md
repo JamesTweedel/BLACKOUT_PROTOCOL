@@ -254,8 +254,9 @@ npm run test:browser
 
 The command rebuilds the desktop UI and server bundles, starts its own server
 on a free port, and opens real browser contexts. It plays one full solo Gulf
-Coast exercise and one full two-player exercise through the workstations. It
-checks console switching, workstation layout at 1280 px and 681 px, restored
+Coast exercise, one full two-player exercise, and one full solo exercise in
+the first-person field view. It checks console switching, hold controls for
+all four field roles, workstation layout at 1280 px and 681 px, restored
 systems, matching after-action reports on both clients, and save and resume
 for a solo exercise and for a player who leaves a two-player exercise. It does
 not need the smoke test server on port 3001. Run `node scripts/browser-test.mjs`

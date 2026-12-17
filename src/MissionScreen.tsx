@@ -6,12 +6,15 @@ import {
   TechnicianWorkstation,
   ControllerWorkstation,
 } from './SpecialistWorkstations';
+import FirstPersonView from './FirstPersonView';
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   Check,
   Clock,
+  Eye,
+  Monitor,
   Radio,
   ShieldAlert,
   Terminal,
@@ -213,6 +216,7 @@ export default function MissionScreen({
 }: MissionScreenProps) {
   const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
   const [multiActiveRole, setMultiActiveRole] = useState<LobbyRoleId | null>(null);
+  const [viewMode, setViewMode] = useState<'field' | 'console'>('field');
   const specialistRoles: LobbyRoleId[] = ['hacker', 'engineer', 'technician', 'strategist'];
   const assignedRoleIds = new Set(players.map((player) => player.roleId).filter(Boolean));
   const multiplayerRoles: LobbyRoleId[] =
@@ -347,6 +351,29 @@ export default function MissionScreen({
           </div>
         )}
 
+        {activeRole !== 'controller' && (
+          <div className="mission-view-toggle" role="tablist" aria-label="Station view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'field'}
+              data-testid="button-view-field"
+              onClick={() => setViewMode('field')}
+            >
+              <Eye size={13} />Field view (FPV)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'console'}
+              data-testid="button-view-console"
+              onClick={() => setViewMode('console')}
+            >
+              <Monitor size={13} />Control console
+            </button>
+          </div>
+        )}
+
         {actionError && (
           <div className="ws-error-banner" role="alert">
             <AlertTriangle size={15} />
@@ -360,46 +387,58 @@ export default function MissionScreen({
 
         <div className="mission-workspace">
           <div className="mission-workstation-host">
-            {activeRole === 'hacker' && (
-              <HackerWorkstation
+            {viewMode === 'field' && activeRole !== 'controller' ? (
+              <FirstPersonView
+                role={activeRole}
                 crisis={crisis}
                 simulation={simulation}
                 disabled={disabled}
                 onSimCommand={onSimCommand}
               />
-            )}
-            {activeRole === 'engineer' && (
-              <EngineerWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'technician' && (
-              <TechnicianWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'strategist' && (
-              <StrategistWorkstation
-                crisis={crisis}
-                simulation={simulation}
-                disabled={disabled}
-                onSimCommand={onSimCommand}
-              />
-            )}
-            {activeRole === 'controller' && (
-              <ControllerWorkstation
-                mission={mission}
-                simulation={simulation}
-                disabled={disabled}
-                actionPending={actionPending}
-                onControllerInject={onControllerInject}
-              />
+            ) : (
+              <div className="mission-console-view" data-testid="console-view">
+                {activeRole === 'hacker' && (
+                  <HackerWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'engineer' && (
+                  <EngineerWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'technician' && (
+                  <TechnicianWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'strategist' && (
+                  <StrategistWorkstation
+                    crisis={crisis}
+                    simulation={simulation}
+                    disabled={disabled}
+                    onSimCommand={onSimCommand}
+                  />
+                )}
+                {activeRole === 'controller' && (
+                  <ControllerWorkstation
+                    mission={mission}
+                    simulation={simulation}
+                    disabled={disabled}
+                    actionPending={actionPending}
+                    onControllerInject={onControllerInject}
+                  />
+                )}
+              </div>
             )}
           </div>
 

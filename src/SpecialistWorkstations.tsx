@@ -16,26 +16,26 @@ import {
   Waves,
   Zap,
 } from 'lucide-react';
+import {
+  CompleteBanner,
+  FACILITY_NAMES,
+  Readout,
+  createSimCommand,
+  engineerCompleteText,
+  engineerReadouts,
+  getArmedFeederDemand,
+  getEngineerSync,
+  hackerCompleteText,
+  hackerReadouts,
+  strategistCompleteText,
+  strategistReadouts,
+  technicianCompleteText,
+  technicianReadouts,
+  type RoleId,
+  type WorkstationProps,
+} from './workstation-shared';
 
-export type RoleId = 'hacker' | 'engineer' | 'strategist' | 'technician';
-
-const FACILITY_NAMES: Record<string, string> = {
-  DIALYSIS_CLINIC: 'Dialysis Clinic',
-  CARE_HOME: 'Bayou Oaks Care Home',
-  RESIDENTIAL_ZONE: 'Coastal Residential Zone',
-};
-
-export type WorkstationProps = {
-  crisis: any;
-  simulation: any;
-  disabled: boolean;
-  onSimCommand?: (
-    workstation: RoleId,
-    targetId: string,
-    operation: string,
-    params?: Record<string, unknown>,
-  ) => void;
-};
+export type { RoleId, WorkstationProps } from './workstation-shared';
 
 function PanelHead({ icon, name, sub }: { icon: ReactNode; name: string; sub: string }) {
   return (
@@ -51,23 +51,6 @@ function PanelHead({ icon, name, sub }: { icon: ReactNode; name: string; sub: st
   );
 }
 
-function Readout({
-  label,
-  value,
-  status,
-}: {
-  label: string;
-  value: string;
-  status: 'good' | 'warn' | 'bad';
-}) {
-  return (
-    <div className={`ws-readout status-${status}`}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
 // ============================================================================
 // 1. CYBERSECURITY ANALYST — PURE UNIX/SCADA CLI & LIVE HEX PCAP TAP
 // ============================================================================
@@ -76,7 +59,8 @@ export function HackerWorkstation({
   simulation,
   disabled,
   onSimCommand,
-}: WorkstationProps) {
+  embedded = false,
+}: WorkstationProps & { embedded?: boolean }) {
   const [cliInput, setCliInput] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
@@ -90,9 +74,7 @@ export function HackerWorkstation({
   ]);
 
   const cyber = simulation?.cyber;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('hacker', targetId, operation, params);
-  };
+  const cmd = createSimCommand('hacker', onSimCommand);
 
   const pushLog = (text: string, tone: 'sys' | 'ok' | 'err' | 'pcap' = 'sys', prompt?: string) => {
     setTerminalLog((prev) => [...prev.slice(-24), { prompt, text, tone }]);
@@ -253,40 +235,20 @@ export function HackerWorkstation({
 
   return (
     <section className="ws-card ws-hacker">
-      <PanelHead
-        icon={<Network size={19} />}
-        name="OT SOC // UNIX FORENSIC SHELL & LIVE PACKET TAP"
-        sub="CYBERSECURITY ANALYST · CLI INTRUSION CONTAINMENT & CRYPTO RE-KEYING"
-      />
-
-      <div className="ws-status-strip">
-        <Readout
-          label="SCADA TELEMETRY"
-          value={cyber.telemetrySpoofActive ? 'REPLAY SPOOF ACTIVE' : 'AUTHENTICATED'}
-          status={cyber.telemetrySpoofActive ? 'bad' : 'good'}
-        />
-        <Readout
-          label="EDGE-RELAY-02"
-          value={cyber.edgeRelayCompromised ? 'COMPROMISED' : 'QUARANTINED'}
-          status={cyber.edgeRelayCompromised ? 'bad' : 'good'}
-        />
-        <Readout
-          label="FIREWALL IOC"
-          value={cyber.firewallRuleApplied ? 'ENFORCED' : cyber.firewallRuleStaged ? `STAGED (PIVOT ${cyber.pivotCountdownSec}s)` : 'UNCONFIGURED'}
-          status={cyber.firewallRuleApplied ? 'good' : cyber.firewallRuleStaged ? 'warn' : 'bad'}
-        />
-        <Readout
-          label="DISPATCH REPEATERS"
-          value={cyber.repeatersSynchronized ? 'CH-7 AES-256 SYNC' : 'DESYNCHRONIZED'}
-          status={cyber.repeatersSynchronized ? 'good' : 'bad'}
-        />
-      </div>
-
-      {crisis?.commsStatus === 'restored' && cyber.repeatersSynchronized && (
-        <div className="ws-complete">
-          OT NETWORK & DISPATCH CRYPTO SECURED — Replay injection dropped on edge-relay-02; Repeaters R1 & R2 synchronized on Channel 7 (AES-256 / INCIDENT-26).
-        </div>
+      {!embedded && (
+        <>
+          <PanelHead
+            icon={<Network size={19} />}
+            name="OT SOC // UNIX FORENSIC SHELL & LIVE PACKET TAP"
+            sub="CYBERSECURITY ANALYST · CLI INTRUSION CONTAINMENT & CRYPTO RE-KEYING"
+          />
+          <div className="ws-status-strip">
+            {hackerReadouts(cyber).map((readout) => <Readout key={readout.label} {...readout} />)}
+          </div>
+        </>
       )}
+
+      <CompleteBanner text={hackerCompleteText(crisis, cyber)} />
 
       <div className="ws-subhead">LIVE PERIMETER PACKET TAP (eth0 · RAW HEX / DNP3 OVER TCP)</div>
       <div className="ws-pcap-strip">
@@ -363,9 +325,7 @@ export function EngineerWorkstation({
   onSimCommand,
 }: WorkstationProps) {
   const power = simulation?.power;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('engineer', targetId, operation, params);
-  };
+  const cmd = createSimCommand('engineer', onSimCommand);
 
   if (!power) {
     return (
@@ -381,12 +341,8 @@ export function EngineerWorkstation({
   const bt1 = power.breakers['52-BT1'];
   const g1 = power.breakers['52-G1'];
   const feeders = ['52-HOSP', '52-WTP', '52-COMM', '52-SH'].map((id) => power.breakers[id]);
-  const armedDemand = feeders.reduce((acc, f) => acc + (f.closed ? f.loadMW : 0), 0);
-
-  const freqOk = Math.abs(gen.frequencyHz - 60.0) <= 0.10;
-  const voltOk = gen.voltagePu >= 0.97 && gen.voltagePu <= 1.03;
-  const phaseOk = Math.abs(gen.phaseAngleDeg) <= 8;
-  const syncWindowReady = gen.running && freqOk && voltOk && phaseOk;
+  const armedDemand = getArmedFeederDemand(power);
+  const { freqOk, voltOk, phaseOk } = getEngineerSync(power);
 
   return (
     <section className="ws-card ws-engineer">
@@ -397,33 +353,10 @@ export function EngineerWorkstation({
       />
 
       <div className="ws-status-strip">
-        <Readout
-          label="13.8 kV MAIN BUS A"
-          value={power.busEnergized ? `${power.busVoltageKV} kV · ${power.busFrequencyHz.toFixed(2)} Hz` : 'DEAD (0.0 kV)'}
-          status={power.busEnergized ? 'good' : 'bad'}
-        />
-        <Readout
-          label="LOAD / REACTIVE"
-          value={`${power.busEnergized ? power.totalLoadMW : armedDemand} MW · ${power.totalLoadMVAR} MVAR`}
-          status={armedDemand === 15 ? 'good' : armedDemand > 15 ? 'bad' : 'warn'}
-        />
-        <Readout
-          label="ISOLATION / GROUND"
-          value={power.earthSwitchClosed ? 'EARTHED' : power.lotoApplied ? 'LOTO LOCKED' : 'UNISOLATED'}
-          status={power.earthSwitchClosed ? 'good' : power.lotoApplied ? 'warn' : 'bad'}
-        />
-        <Readout
-          label="TURBINE GEN-1"
-          value={gen.running ? `${gen.governorRpm} RPM · Δf ${gen.slipHz >= 0 ? '+' : ''}${gen.slipHz.toFixed(2)}Hz` : 'OFFLINE'}
-          status={syncWindowReady ? 'good' : gen.running ? 'warn' : 'bad'}
-        />
+        {engineerReadouts(power).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.hospitalPowered && power.busEnergized && (
-        <div className="ws-complete">
-          MICROGRID ENERGIZED & SYNCHRONIZED — {power.busVoltageKV} kV @ {power.busFrequencyHz.toFixed(2)} Hz · {power.totalLoadMW} MW / {power.totalLoadMVAR} MVAR · Spinning Reserve {power.spinningReserveMW} MW.
-        </div>
-      )}
+      <CompleteBanner text={engineerCompleteText(crisis, power)} />
 
       <div className="ws-subhead">INTERACTIVE SUBSTATION SINGLE-LINE DIAGRAM (CLICK BREAKERS & SWITCHES DIRECTLY)</div>
       <div className="ws-mimic-wrap">
@@ -652,9 +585,7 @@ export function TechnicianWorkstation({
   const [chemical, setChemical] = useState('hypochlorite');
 
   const water = simulation?.water;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('technician', targetId, operation, params);
-  };
+  const cmd = createSimCommand('technician', onSimCommand);
 
   if (!water) {
     return (
@@ -680,33 +611,10 @@ export function TechnicianWorkstation({
       />
 
       <div className="ws-status-strip">
-        <Readout
-          label="WTP FEEDER 52-WTP"
-          value={water.powered ? '13.8 kV ONLINE' : 'NO POWER (WAIT ENG)'}
-          status={water.powered ? 'good' : 'bad'}
-        />
-        <Readout
-          label="SCADA vs BENCH COND"
-          value={`${water.reportedRawConductivityUs} vs ${water.trueRawConductivityUs} µS`}
-          status={water.trueRawConductivityUs > 1000 ? 'bad' : 'good'}
-        />
-        <Readout
-          label="CLEARWELL KINETICS"
-          value={`${water.trueTurbidityNtu} NTU · ${water.trueChlorineMgL} mg/L`}
-          status={water.trueChlorineMgL >= 0.2 && water.trueChlorineMgL <= 4.0 ? 'good' : 'warn'}
-        />
-        <Readout
-          label="QC RELEASE"
-          value={water.releaseAuthorized ? 'SIGNED / UNLOCKED' : 'QUARANTINED'}
-          status={water.releaseAuthorized ? 'good' : 'bad'}
-        />
+        {technicianReadouts(water).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.waterStatus === 'safe' && water.releaseAuthorized && xv305?.open && (
-        <div className="ws-complete">
-          POTABLE WATER CERTIFIED & ONLINE — Clearwell turbidity {water.trueTurbidityNtu} NTU, free Cl2 {water.trueChlorineMgL} mg/L, pH {water.truePh}. Distribution header XV-305 open.
-        </div>
-      )}
+      <CompleteBanner text={technicianCompleteText(crisis, water, xv305)} />
 
       <div className="ws-subhead">INTERACTIVE PLANT P&ID (CLICK VALVES TO ACTUATE · TUNE PUMP VFD)</div>
       <div className="ws-mimic-wrap">
@@ -890,9 +798,7 @@ export function StrategistWorkstation({
   const [shelterCount, setShelterCount] = useState('');
 
   const cmdState = simulation?.command;
-  const cmd = (targetId: string, operation: string, params?: Record<string, unknown>) => {
-    onSimCommand?.('strategist', targetId, operation, params);
-  };
+  const cmd = createSimCommand('strategist', onSimCommand);
 
   if (!cmdState) {
     return (
@@ -918,33 +824,10 @@ export function StrategistWorkstation({
         sub="STRATEGIST · HYDROLOGY INTELLIGENCE, TRIAGE DISPATCH & FIELD RADIO"
       />
       <div className="ws-status-strip">
-        <Readout
-          label="COASTAL SURGE"
-          value={`${cmdState.floodStageFt.toFixed(2)} ft (+${cmdState.surgeRateFtPerMin.toFixed(2)} ft/min)`}
-          status={cmdState.floodStageFt >= 4.5 ? 'bad' : 'warn'}
-        />
-        <Readout
-          label="NORTH RIDGE"
-          value={northSector ? `${northSector.roadPassable ? 'PASSABLE' : 'FLOODED'} (${northSector.floodDepthFt.toFixed(1)} ft)` : '--'}
-          status={northSector?.roadPassable ? 'good' : 'bad'}
-        />
-        <Readout
-          label="SOUTH UNDERPASS"
-          value={southSector ? `${southSector.roadPassable ? 'PASSABLE' : 'IMPASSABLE'} (${southSector.floodDepthFt.toFixed(1)} ft)` : '--'}
-          status={southSector?.roadPassable ? 'good' : 'bad'}
-        />
-        <Readout
-          label="DISPATCH RADIO"
-          value={radioOnline ? 'CH-7 AES-256' : 'COMPROMISED'}
-          status={radioOnline ? 'good' : 'bad'}
-        />
+        {strategistReadouts(cmdState, radioOnline).map((readout) => <Readout key={readout.label} {...readout} />)}
       </div>
 
-      {crisis?.evacuationStatus === 'complete' && (
-        <div className="ws-complete">
-          EVACUATION ACCOUNTED FOR — {cmdState.reconciledEvacuees}/49 high-priority evacuees reconciled at North Ridge Shelter over authenticated AES-256 radio.
-        </div>
-      )}
+      <CompleteBanner text={strategistCompleteText(crisis, cmdState)} />
 
       {!telemetryTrusted && (
         <p className="ws-note warning">

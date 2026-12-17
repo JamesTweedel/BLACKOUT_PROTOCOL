@@ -123,6 +123,11 @@ async function openConsole(page, label) {
     label,
     8000,
   );
+  const consoleToggle = page.locator('[data-testid="button-view-console"]');
+  if ((await consoleToggle.count()) > 0 && (await consoleToggle.getAttribute('aria-selected')) !== 'true') {
+    await consoleToggle.click();
+  }
+  await page.waitForSelector('.mission-workstation-host [data-testid="console-view"]');
   const selector = ROLE_SELECTORS[label];
   if (selector) await page.waitForSelector(`.mission-workstation-host ${selector}`);
 }
@@ -713,6 +718,8 @@ async function runSoloExercise(browser, baseUrl) {
     );
     const tabs = await roleTabLabels(page);
     assert(tabs.length === 5 && tabs.includes('Exercise Controller'), 'solo console switcher shows four specialists and controller');
+    await page.waitForSelector('[data-testid="field-view-engineer"] .fpv-stage');
+    console.log('  ok  solo exercise opens in first-person field view');
 
     await completeEngineer(page);
 
@@ -991,6 +998,341 @@ async function runMultiplayerExercise(browser, baseUrl) {
   }
 }
 
+async function waitFieldText(page, text, timeout = 15000) {
+  await waitFor(
+    page,
+    `field text "${text}"`,
+    (expected) => (document.querySelector('.mission-workstation-host')?.innerText || '').includes(expected),
+    text,
+    timeout,
+  );
+}
+
+async function openFieldRole(page, label, role) {
+  await page.locator('.ws-role-tab').filter({ hasText: label }).first().click();
+  await waitFor(
+    page,
+    `${label} field tab active`,
+    (label) => (document.querySelector('.ws-role-tab.is-active')?.textContent || '').includes(label),
+    label,
+    8000,
+  );
+  await page.waitForSelector(`[data-testid="field-view-${role}"] .fpv-stage`);
+}
+
+async function holdFieldControl(page, testId, holdMs = 650) {
+  await waitFor(
+    page,
+    `${testId} enabled`,
+    (id) => {
+      const control = document.querySelector(`[data-testid="${id}"]`);
+      return Boolean(control && !control.disabled);
+    },
+    testId,
+    15000,
+  );
+  const control = page.getByTestId(testId);
+  await control.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(80);
+  const box = await control.boundingBox();
+  if (!box) throw new Error(`Field control is not visible: ${testId}`);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  await noErrorBanner(page, `field control ${testId}`);
+}
+
+async function runFpvExercise(browser, baseUrl) {
+  console.log('\nFirst-person field view exercise');
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const { page, errors } = await openPage(context, 'fpv');
+  try {
+    await openHome(page, baseUrl);
+    await page.getByTestId('button-start-solo').click();
+    await page.getByTestId('input-callsign-solo').fill('FPV-TEST');
+    await page.getByTestId('button-confirm-solo').click();
+    await waitFor(
+      page,
+      'FPV solo lobby ready',
+      () => {
+        const button = document.querySelector('[data-testid="button-start-operation"]');
+        return Boolean(button && !button.disabled);
+      },
+      null,
+      15000,
+    );
+    await page.getByTestId('button-start-operation').click();
+    await page.waitForSelector('[data-testid="field-view-engineer"] .fpv-stage');
+    console.log('  ok  FPV exercise opens in first-person field view');
+
+    await page.getByTestId('fpv-52-EF1').click();
+    await page.waitForTimeout(650);
+    await waitFieldText(page, 'HOLD LEVER: OPEN 52-EF1');
+    console.log('  ok  quick click does not actuate a hold control');
+
+    // Engineer: hold levers, prove the DMM, tune GEN-1, and close 52-G1.
+    await holdFieldControl(page, 'fpv-52-EF1');
+    await waitFieldText(page, '52-EF1 OPEN');
+    await holdFieldControl(page, 'fpv-52-BT1');
+    await waitFieldText(page, '52-BT1 OPEN');
+    await holdFieldControl(page, 'fpv-DS-EF1');
+    await waitFieldText(page, 'DS-EF1 RACKED OUT');
+    await holdFieldControl(page, 'fpv-LOTO');
+    await waitFieldText(page, 'LOTO PADLOCK LOCKED');
+    await holdFieldControl(page, 'fpv-prove-before');
+    await waitFieldText(page, 'DMM PROVED ON 120 V');
+    for (const phase of ['A', 'B', 'C']) {
+      await holdFieldControl(page, `fpv-phase-${phase}`);
+      await waitFieldText(page, `Ø${phase} 0.2 V`);
+    }
+    await holdFieldControl(page, 'fpv-prove-after');
+    await waitFieldText(page, 'DMM RE-PROVED ON 120 V');
+    await holdFieldControl(page, 'fpv-ES-EF1');
+    await waitFieldText(page, 'ES-EF1 CLOSED');
+    await holdFieldControl(page, 'fpv-52-SH');
+    await waitFieldText(page, '52-SH SHED');
+    for (const feeder of ['52-HOSP', '52-WTP', '52-COMM']) {
+      await holdFieldControl(page, `fpv-${feeder}`);
+      await waitFieldText(page, `${feeder} CLOSED`);
+    }
+    await holdFieldControl(page, 'fpv-load-sheet');
+    await waitFieldText(page, '15 MW LOAD SHEET LOCKED');
+    await holdFieldControl(page, 'fpv-start-gen');
+    await waitFieldText(page, 'GEN-1 RUNNING');
+    await setRangeValue(page.locator('[data-testid="fpv-governor"]'), 59.98);
+    await setRangeValue(page.locator('[data-testid="fpv-avr"]'), 1.0);
+    await waitFieldText(page, 'GOVERNOR SET-POINT · 59.98 Hz');
+    await holdFieldControl(page, 'fpv-engage-gen');
+    await waitFor(
+      page,
+      'FPV generator set-points applied',
+      () => {
+        const text = document.querySelector('.fpv-synchro-metrics')?.textContent || '';
+        return text.includes('FREQ: 59.98 Hz') && text.includes('VOLT: 1.00 pu');
+      },
+      null,
+      10000,
+    );
+    await page.getByTestId('fpv-52-G1').scrollIntoViewIfNeeded();
+    const syncResult = await page.evaluate(async () => {
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline) {
+        const banner = document.querySelector('.ws-error-banner')?.textContent?.trim();
+        if (banner) return { ok: false, error: banner };
+        const text = document.querySelector('.fpv-synchro-metrics')?.textContent || '';
+        const match = text.match(/PHASE:\s*(-?\d+(?:\.\d+)?)°/);
+        if (match && Math.abs(Number(match[1])) <= 3.5) {
+          return { ok: true, phase: Number(match[1]) };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return { ok: false, error: 'synchroscope did not reach the phase window in 60s' };
+    });
+    if (!syncResult.ok) throw new Error(`FPV synchroscope failed: ${syncResult.error}`);
+    console.log(`  ok  FPV synchroscope window reached at ${syncResult.phase.toFixed(1)}°`);
+    await holdFieldControl(page, 'fpv-52-G1', 520);
+    await waitFieldText(page, 'MICROGRID ENERGIZED & SYNCHRONIZED');
+    console.log('  ok  FPV engineer restored power with hold controls');
+
+    // Hacker: run the terminal inside the field laptop.
+    await openFieldRole(page, 'Cybersecurity Analyst', 'hacker');
+    await page.waitForSelector('.fpv-laptop-bezel .ws-term-form input');
+    const shell = page.locator('.fpv-laptop-bezel .ws-term-form input');
+    const run = async (command) => {
+      await shell.fill(command);
+      await shell.press('Enter');
+    };
+    await run('iptables -A INPUT -s 198.51.100.24 -p tcp --dport 20000 -j DROP');
+    await waitFieldText(page, 'RULE STAGED');
+    await run('quarantine edge-relay-02');
+    await waitFieldText(page, 'ACL ISOLATED');
+    await run('radio-ctl --chan 7 --cipher AES-256 --key INCIDENT-26');
+    await waitFieldText(page, 'CH-7 AES-256 SYNC');
+    await waitFieldText(page, 'OT NETWORK & DISPATCH CRYPTO SECURED');
+    console.log('  ok  FPV hacker restored telemetry and radio from the field laptop');
+
+    // Technician: turn valves, run P-204, work the bench, and open XV-305.
+    await openFieldRole(page, 'Water Quality Technician', 'technician');
+    await waitFieldText(page, '13.8 kV ONLINE');
+    await holdFieldControl(page, 'fpv-XV-101');
+    await waitFieldText(page, 'XV-101 SHUT');
+    await holdFieldControl(page, 'fpv-XV-202');
+    await waitFieldText(page, 'XV-202 OPEN');
+    await setRangeValue(page.locator('[data-testid="fpv-vfd"]'), 72);
+    await waitFieldText(page, 'P-204 VFD (72%');
+    await holdFieldControl(page, 'fpv-apply-vfd');
+    await waitFor(
+      page,
+      'FPV pump running and flow check enabled',
+      () => {
+        const control = document.querySelector('[data-testid="fpv-prove-flow"]');
+        return Boolean(control && !control.disabled);
+      },
+      null,
+      10000,
+    );
+    await holdFieldControl(page, 'fpv-prove-flow');
+    await waitFieldText(page, 'BYPASS FLOW VERIFIED');
+    const fieldHost = page.locator('.mission-workstation-host');
+    await fieldHost.getByPlaceholder('Sample ID (e.g. GC-RW-041)').fill('GC-RW-041');
+    await fieldHost.getByPlaceholder('Tamper Seal # (e.g. SEAL-8841)').fill('SEAL-8841');
+    await fieldHost.getByPlaceholder('Cond Low (µS/cm)').fill('1413');
+    await fieldHost.getByPlaceholder('Cond High (µS/cm)').fill('12880');
+    await fieldHost.getByPlaceholder('Turb Zero (NTU)').fill('0');
+    await fieldHost.getByPlaceholder('Turb Span (NTU)').fill('20');
+    await fieldHost.getByPlaceholder('pH Low Buffer').fill('4');
+    await fieldHost.getByPlaceholder('pH Mid Buffer').fill('7');
+    await holdFieldControl(page, 'fpv-log-custody');
+    await waitFieldText(page, 'CUSTODY LOGGED');
+    await holdFieldControl(page, 'fpv-calibrate');
+    await waitFieldText(page, 'BENCH CALIBRATED');
+    await holdFieldControl(page, 'fpv-analyze-raw');
+    await waitFieldText(page, 'RAW SAMPLE ANALYZED');
+    await page.locator('.fpv-panel select').selectOption('hypochlorite');
+    await page.locator('.fpv-panel input[placeholder="Mass (lb)"]').fill('2085');
+    await holdFieldControl(page, 'fpv-inject-chemical');
+    await waitFieldText(page, 'CHEMICAL BATCH INJECTED');
+    await holdFieldControl(page, 'fpv-turb-assay');
+    await waitFieldText(page, 'TURB ASSAY DONE');
+    await holdFieldControl(page, 'fpv-cond-assay');
+    await waitFieldText(page, 'COND ASSAY DONE');
+    await holdFieldControl(page, 'fpv-cl2-assay');
+    await waitFieldText(page, 'CL2 ASSAY DONE');
+    await holdFieldControl(page, 'fpv-sign-release');
+    await waitFieldText(page, 'QC RELEASE SIGNED');
+    await holdFieldControl(page, 'fpv-XV-305');
+    await waitFieldText(page, 'XV-305 OPEN');
+    await waitFieldText(page, 'POTABLE WATER CERTIFIED & ONLINE');
+    console.log('  ok  FPV technician restored potable water with hold controls');
+
+    // Incident Commander: plot the route, use the radios, and stamp the census.
+    await openFieldRole(page, 'Incident Commander', 'strategist');
+    await page.locator('.fpv-map-pin').filter({ hasText: 'NORTH RIDGE ROAD' }).click();
+    await page.locator('.fpv-site').filter({ hasText: 'Dialysis Clinic' }).click();
+    await holdFieldControl(page, 'fpv-ptt-dispatch');
+    await waitFieldText(page, 'EN_ROUTE');
+    const bravoRadio = page.locator('.fpv-radio-card').filter({ hasText: 'High-Water Rescue Bravo' });
+    await bravoRadio.getByRole('button', { name: 'GRAB THIS RADIO' }).click();
+    await page.locator('.fpv-site').filter({ hasText: 'Bayou Oaks Care Home' }).click();
+    await holdFieldControl(page, 'fpv-ptt-dispatch');
+    await waitFor(
+      page,
+      'FPV units on scene',
+      () => {
+        const cards = [...document.querySelectorAll('.fpv-radio-card')];
+        return cards.length === 2 && cards.every((card) => /Status:\s*ON_SCENE/.test(card.textContent || ''));
+      },
+      null,
+      30000,
+    );
+    await holdFieldControl(page, 'fpv-order-rtb-UNIT-ALPHA');
+    await holdFieldControl(page, 'fpv-order-rtb-UNIT-BRAVO');
+    await waitFor(
+      page,
+      'FPV all 49 evacuees at shelter',
+      () => (document.querySelector('.mission-workstation-host')?.innerText || '').includes('49/49 AT SHELTER'),
+      null,
+      30000,
+    );
+    const censusInputs = page.locator('.fpv-field-label input');
+    await censusInputs.nth(0).fill('18');
+    await censusInputs.nth(1).fill('31');
+    await censusInputs.nth(2).fill('49');
+    await holdFieldControl(page, 'fpv-certify-census');
+    await page.waitForSelector('[data-testid="after-action-report"]');
+    await waitFieldText(page, 'EVACUATION ACCOUNTED FOR');
+    const fpvAar = await readAar(page);
+    const fpvOverall = checkAarShape(fpvAar, ['FPV-TEST'], 'fpv');
+    console.log(`  ok  FPV strategist completed the exercise: ${fpvOverall}`);
+
+    // Check every field view at the narrow 681px layout.
+    await page.setViewportSize({ width: 681, height: 900 });
+    const fieldRoles = [
+      ['Power Systems Engineer', 'engineer'],
+      ['Cybersecurity Analyst', 'hacker'],
+      ['Water Quality Technician', 'technician'],
+      ['Incident Commander', 'strategist'],
+    ];
+    for (const [label, role] of fieldRoles) {
+      await openFieldRole(page, label, role);
+      const problems = await page.evaluate(() => {
+        const issues = [];
+        const host = document.querySelector('.mission-workstation-host');
+        const card = host?.querySelector('.fpv-card');
+        if (!host || !card) return ['field view card missing'];
+        const viewportWidth = window.innerWidth;
+        if (document.documentElement.scrollWidth > viewportWidth + 1) {
+          issues.push(`page scrollWidth ${document.documentElement.scrollWidth} > viewport ${viewportWidth}`);
+        }
+        if (host.scrollWidth > host.clientWidth + 1) {
+          issues.push(`workstation host scrollWidth ${host.scrollWidth} > ${host.clientWidth}`);
+        }
+        if (card.scrollWidth > card.clientWidth + 1) {
+          issues.push(`field card scrollWidth ${card.scrollWidth} > ${card.clientWidth}`);
+        }
+        for (const panel of card.querySelectorAll('.fpv-panel')) {
+          if (panel.scrollWidth > panel.clientWidth + 1) {
+            issues.push(`field panel scrollWidth ${panel.scrollWidth} > ${panel.clientWidth}`);
+          }
+        }
+        const cardRect = card.getBoundingClientRect();
+        const controls = [...card.querySelectorAll('button, input, select')].filter((el) => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        });
+        const controlName = (el) =>
+          el.getAttribute('placeholder') ||
+          el.getAttribute('aria-label') ||
+          (el.textContent || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 36) ||
+          el.tagName;
+        for (const el of controls) {
+          const rect = el.getBoundingClientRect();
+          const name = controlName(el);
+          if (rect.left < -0.5 || rect.right > viewportWidth + 0.5) {
+            issues.push(`"${name}" outside viewport (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
+          }
+          if (rect.left < cardRect.left - 1 || rect.right > cardRect.right + 1) {
+            issues.push(`"${name}" outside card (${rect.left.toFixed(1)}..${rect.right.toFixed(1)})`);
+          }
+          if ((el.tagName === 'INPUT' || el.tagName === 'SELECT') && el.type !== 'range' && el.scrollWidth > el.clientWidth + 2) {
+            issues.push(`"${name}" content clipped (${el.scrollWidth} > ${el.clientWidth})`);
+          }
+        }
+        return [...new Set(issues)];
+      });
+      if (problems.length > 0) {
+        throw new Error(`fpv: ${label} layout at 681px has issues: ${problems.join('; ')}`);
+      }
+      console.log(`  ok  fpv: ${label} layout at 681px`);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    await page.getByTestId('button-save-leave').click();
+    await waitForSavedList(page, 'FPV exercise saved on menu');
+    const savedRow = page.locator('.saved-exercise-row').first();
+    const savedId = await savedRow.getAttribute('data-testid');
+    const roomCode = savedId.replace('saved-exercise-', '');
+    await page.getByTestId(`button-discard-exercise-${roomCode}`).click();
+    await waitFor(
+      page,
+      'FPV saved exercise removed from menu',
+      () => !document.querySelector('[data-testid="saved-exercises"]'),
+      null,
+      10000,
+    );
+    const fpvStatus = await (await fetch(`${baseUrl}/api/operation/status`)).json();
+    assert(fpvStatus.activeSimulationTimers === 0, `FPV discard leaves ${fpvStatus.activeSimulationTimers} active timers`);
+    console.log('  ok  FPV exercise saved and discarded cleanly');
+    assert(errors.length === 0, `fpv browser logged no console or page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+    return fpvAar;
+  } finally {
+    await context.close();
+  }
+}
+
 async function startServer() {
   if (!fs.existsSync(distDir) || !fs.existsSync(opsBundle)) {
     throw new Error('Built UI or server bundle is missing. Run npm run build:desktop first.');
@@ -1026,6 +1368,7 @@ try {
 
   await runSoloExercise(browser, serverInstance.baseUrl);
   await runMultiplayerExercise(browser, serverInstance.baseUrl);
+  await runFpvExercise(browser, serverInstance.baseUrl);
 
   const status = await (await fetch(`${serverInstance.baseUrl}/api/operation/status`)).json();
   assert(status.activeSimulationTimers === 0, 'all simulation timers stopped after completion');
