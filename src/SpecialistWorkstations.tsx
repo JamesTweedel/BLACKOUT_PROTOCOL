@@ -60,8 +60,19 @@ export function HackerWorkstation({
   disabled,
   onSimCommand,
   embedded = false,
-}: WorkstationProps & { embedded?: boolean }) {
-  const [cliInput, setCliInput] = useState('');
+  commandDraft,
+  onCommandDraftChange,
+}: WorkstationProps & {
+  embedded?: boolean;
+  commandDraft?: string;
+  onCommandDraftChange?: (value: string) => void;
+}) {
+  const [localCliInput, setLocalCliInput] = useState('');
+  const cliInput = commandDraft ?? localCliInput;
+  const setCliInput = (value: string) => {
+    onCommandDraftChange?.(value);
+    if (commandDraft === undefined) setLocalCliInput(value);
+  };
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [terminalLog, setTerminalLog] = useState<

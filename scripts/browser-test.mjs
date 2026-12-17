@@ -1044,6 +1044,121 @@ async function holdFieldControl(page, testId, holdMs = 650) {
   await noErrorBanner(page, `field control ${testId}`);
 }
 
+async function checkFieldDraftRetention(page) {
+  const host = page.locator('.mission-workstation-host');
+
+  // Engineer: unsent governor and AVR settings.
+  await setRangeValue(page.getByTestId('fpv-governor'), 59.97);
+  await setRangeValue(page.getByTestId('fpv-avr'), 1.01);
+  await waitFieldText(page, 'GOVERNOR SET-POINT · 59.97 Hz');
+  await waitFieldText(page, 'AVR VOLTAGE SET-POINT · 1.01 pu');
+
+  // Hacker: unsent terminal command.
+  await openFieldRole(page, 'Cybersecurity Analyst', 'hacker');
+  await page.waitForSelector('.fpv-laptop-bezel .ws-term-form input');
+  await page.locator('.fpv-laptop-bezel .ws-term-form input').fill('quarantine edge-');
+  await page.getByTestId('button-view-console').click();
+  await page.waitForSelector('[data-testid="console-view"]');
+  assert(
+    (await page.locator('.mission-workstation-host .ws-term-form input').inputValue()) === 'quarantine edge-',
+    'FPV hacker draft command stays in the terminal after switching to the console view',
+  );
+  await page.getByTestId('button-view-field').click();
+  await page.waitForSelector('[data-testid="field-view-hacker"] .fpv-stage');
+  assert(
+    (await page.locator('.fpv-laptop-bezel .ws-term-form input').inputValue()) === 'quarantine edge-',
+    'FPV hacker draft command stays in the terminal after returning to the field view',
+  );
+  await page.locator('.fpv-laptop-bezel .ws-term-form input').fill('');
+
+  // Technician: bench fields, chemical selection, dose, and VFD setting.
+  await openFieldRole(page, 'Water Quality Technician', 'technician');
+  await host.getByPlaceholder('Sample ID (e.g. GC-RW-041)').fill('DRAFT-GC-011');
+  await host.getByPlaceholder('Tamper Seal # (e.g. SEAL-8841)').fill('DRAFT-SEAL-01');
+  await host.getByPlaceholder('Cond Low (µS/cm)').fill('1400');
+  await host.getByPlaceholder('Cond High (µS/cm)').fill('12800');
+  await host.getByPlaceholder('Turb Zero (NTU)').fill('1');
+  await host.getByPlaceholder('Turb Span (NTU)').fill('19');
+  await host.getByPlaceholder('pH Low Buffer').fill('4.1');
+  await host.getByPlaceholder('pH Mid Buffer').fill('7.2');
+  await page.locator('.fpv-panel select').selectOption('alum');
+  await page.locator('.fpv-panel input[placeholder="Mass (lb)"]').fill('1234');
+  await setRangeValue(page.locator('[data-testid="fpv-vfd"]'), 64);
+  await waitFieldText(page, 'P-204 VFD (64%');
+
+  // Strategist: map selections and radio handset.
+  await openFieldRole(page, 'Incident Commander', 'strategist');
+  await page.locator('.fpv-map-pin').filter({ hasText: 'SOUTH UNDERPASS' }).click();
+  await page.locator('.fpv-site').filter({ hasText: 'Bayou Oaks Care Home' }).click();
+  const bravoRadio = page.locator('.fpv-radio-card').filter({ hasText: 'High-Water Rescue Bravo' });
+  await bravoRadio.getByRole('button', { name: 'GRAB THIS RADIO' }).click();
+  await waitFieldText(page, 'RADIO SELECTED');
+
+  // Toggle to the console view and back. The field view remounts.
+  await page.getByTestId('button-view-console').click();
+  await page.waitForSelector('[data-testid="console-view"]');
+  await page.getByTestId('button-view-field').click();
+  await page.waitForSelector('[data-testid="field-view-strategist"] .fpv-stage');
+  assert(
+    (await page.locator('.fpv-map-pin.is-selected').innerText()).includes('SOUTH UNDERPASS'),
+    'FPV strategist route stays selected after switching to the console view and back',
+  );
+  assert(
+    (await page.locator('.fpv-site.is-selected').innerText()).includes('Bayou Oaks Care Home'),
+    'FPV strategist facility stays selected after switching to the console view and back',
+  );
+  assert(
+    (await page.locator('.fpv-radio-card.is-selected').innerText()).includes('High-Water Rescue Bravo'),
+    'FPV strategist radio stays selected after switching to the console view and back',
+  );
+
+  // Switch roles and check the other drafts.
+  await openFieldRole(page, 'Power Systems Engineer', 'engineer');
+  assert((await page.getByTestId('fpv-governor').inputValue()) === '59.97', 'FPV engineer governor draft stays after switching roles');
+  assert((await page.getByTestId('fpv-avr').inputValue()) === '1.01', 'FPV engineer AVR draft stays after switching roles');
+  await setRangeValue(page.getByTestId('fpv-governor'), 59.98);
+  await setRangeValue(page.getByTestId('fpv-avr'), 1.0);
+
+  await openFieldRole(page, 'Water Quality Technician', 'technician');
+  const technicianDrafts = [
+    ['Sample ID (e.g. GC-RW-041)', 'DRAFT-GC-011'],
+    ['Tamper Seal # (e.g. SEAL-8841)', 'DRAFT-SEAL-01'],
+    ['Cond Low (µS/cm)', '1400'],
+    ['Cond High (µS/cm)', '12800'],
+    ['Turb Zero (NTU)', '1'],
+    ['Turb Span (NTU)', '19'],
+    ['pH Low Buffer', '4.1'],
+    ['pH Mid Buffer', '7.2'],
+  ];
+  for (const [placeholder, value] of technicianDrafts) {
+    assert(
+      (await host.getByPlaceholder(placeholder).inputValue()) === value,
+      `FPV technician draft "${placeholder}" stays after switching roles`,
+    );
+  }
+  assert((await page.locator('.fpv-panel select').inputValue()) === 'alum', 'FPV technician chemical selection stays after switching roles');
+  assert((await page.locator('.fpv-panel input[placeholder="Mass (lb)"]').inputValue()) === '1234', 'FPV technician dose draft stays after switching roles');
+  assert((await page.getByTestId('fpv-vfd').inputValue()) === '64', 'FPV technician VFD draft stays after switching roles');
+
+  // Restore Alpha as the selected radio so the later dispatch flow uses Alpha first.
+  await openFieldRole(page, 'Incident Commander', 'strategist');
+  const alphaRadio = page.locator('.fpv-radio-card').filter({ hasText: 'High-Water Rescue Alpha' });
+  await alphaRadio.getByRole('button', { name: 'GRAB THIS RADIO' }).click();
+  await waitFor(
+    page,
+    'alpha radio reselected',
+    () => {
+      const card = [...document.querySelectorAll('.fpv-radio-card')].find((el) =>
+        (el.textContent || '').includes('High-Water Rescue Alpha'),
+      );
+      return Boolean(card && (card.textContent || '').includes('RADIO SELECTED'));
+    },
+    null,
+    8000,
+  );
+  console.log('  ok  FPV unsent field input and selections survive role and view switches');
+}
+
 async function runFpvExercise(browser, baseUrl) {
   console.log('\nFirst-person field view exercise');
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -1135,6 +1250,8 @@ async function runFpvExercise(browser, baseUrl) {
     await holdFieldControl(page, 'fpv-52-G1', 520);
     await waitFieldText(page, 'MICROGRID ENERGIZED & SYNCHRONIZED');
     console.log('  ok  FPV engineer restored power with hold controls');
+
+    await checkFieldDraftRetention(page);
 
     // Hacker: run the terminal inside the field laptop.
     await openFieldRole(page, 'Cybersecurity Analyst', 'hacker');
@@ -1240,6 +1357,16 @@ async function runFpvExercise(browser, baseUrl) {
     await censusInputs.nth(0).fill('18');
     await censusInputs.nth(1).fill('31');
     await censusInputs.nth(2).fill('49');
+    await page.getByTestId('button-view-console').click();
+    await page.waitForSelector('[data-testid="console-view"]');
+    await page.getByTestId('button-view-field').click();
+    await page.waitForSelector('[data-testid="field-view-strategist"] .fpv-stage');
+    assert(
+      (await page.locator('.fpv-field-label input').nth(0).inputValue()) === '18' &&
+        (await page.locator('.fpv-field-label input').nth(1).inputValue()) === '31' &&
+        (await page.locator('.fpv-field-label input').nth(2).inputValue()) === '49',
+      'FPV strategist census drafts stay after switching to the console view and back',
+    );
     await holdFieldControl(page, 'fpv-certify-census');
     await page.waitForSelector('[data-testid="after-action-report"]');
     await waitFieldText(page, 'EVACUATION ACCOUNTED FOR');

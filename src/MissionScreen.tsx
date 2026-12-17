@@ -7,6 +7,7 @@ import {
   ControllerWorkstation,
 } from './SpecialistWorkstations';
 import FirstPersonView from './FirstPersonView';
+import { createFieldDrafts, type FieldDrafts } from './workstation-shared';
 import {
   Activity,
   AlertTriangle,
@@ -217,6 +218,7 @@ export default function MissionScreen({
   const [soloActiveRole, setSoloActiveRole] = useState<LobbyRoleId>(roleId ?? 'engineer');
   const [multiActiveRole, setMultiActiveRole] = useState<LobbyRoleId | null>(null);
   const [viewMode, setViewMode] = useState<'field' | 'console'>('field');
+  const [fieldDrafts, setFieldDrafts] = useState<FieldDrafts>(createFieldDrafts);
   const specialistRoles: LobbyRoleId[] = ['hacker', 'engineer', 'technician', 'strategist'];
   const assignedRoleIds = new Set(players.map((player) => player.roleId).filter(Boolean));
   const multiplayerRoles: LobbyRoleId[] =
@@ -394,6 +396,8 @@ export default function MissionScreen({
                 simulation={simulation}
                 disabled={disabled}
                 onSimCommand={onSimCommand}
+                drafts={fieldDrafts}
+                onDraftsChange={setFieldDrafts}
               />
             ) : (
               <div className="mission-console-view" data-testid="console-view">
@@ -403,6 +407,10 @@ export default function MissionScreen({
                     simulation={simulation}
                     disabled={disabled}
                     onSimCommand={onSimCommand}
+                    commandDraft={fieldDrafts.hacker.cliInput}
+                    onCommandDraftChange={(value) =>
+                      setFieldDrafts((prev) => ({ ...prev, hacker: { ...prev.hacker, cliInput: value } }))
+                    }
                   />
                 )}
                 {activeRole === 'engineer' && (

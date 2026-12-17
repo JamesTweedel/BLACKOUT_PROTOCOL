@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import {
   Droplets,
   FlaskConical,
@@ -24,6 +24,7 @@ import {
   strategistReadouts,
   technicianCompleteText,
   technicianReadouts,
+  type FieldDrafts,
   type ReadoutItem,
   type RoleId,
 } from './workstation-shared';
@@ -34,6 +35,8 @@ type FieldViewProps = {
   crisis: any;
   simulation: any;
   disabled: boolean;
+  drafts: FieldDrafts;
+  onDraftsChange: Dispatch<SetStateAction<FieldDrafts>>;
   onSimCommand?: (
     workstation: RoleId,
     targetId: string,
@@ -246,22 +249,18 @@ function LoadingField({ role, icon, title, sub }: { role: RoleId; icon: ReactNod
 // ============================================================================
 // ENGINEER — FPV SUBSTATION SWITCHGEAR BAY
 // ============================================================================
-function FieldEngineer({ crisis, simulation, disabled, onSimCommand }: Omit<FieldViewProps, 'role'>) {
+function FieldEngineer({ crisis, simulation, disabled, onSimCommand, drafts, onDraftsChange }: Omit<FieldViewProps, 'role'>) {
   const power = simulation?.power;
-  const [governorHz, setGovernorHz] = useState<number>(() => Number((power?.generator?.frequencyHz ?? 60).toFixed(2)));
-  const [avrPu, setAvrPu] = useState<number>(() => Number((power?.generator?.voltagePu ?? 1).toFixed(2)));
-
-  useEffect(() => {
-    if (!power) return;
-    setGovernorHz(Number(power.generator.frequencyHz.toFixed(2)));
-    setAvrPu(Number(power.generator.voltagePu.toFixed(2)));
-  }, [power?.generator.frequencyHz, power?.generator.voltagePu]);
 
   if (!power) {
     return <LoadingField role="engineer" icon={<Power size={19} />} title="SUBSTATION SWITCHGEAR BAY" sub="ENGINEER · INITIALIZING FIELD VIEW" />;
   }
 
   const cmd = createSimCommand('engineer', onSimCommand);
+  const patchDraft = (next: Partial<FieldDrafts['engineer']>) =>
+    onDraftsChange((prev) => ({ ...prev, engineer: { ...prev.engineer, ...next } }));
+  const governorHz = drafts.engineer.governorHz ?? Number(power.generator.frequencyHz.toFixed(2));
+  const avrPu = drafts.engineer.avrPu ?? Number(power.generator.voltagePu.toFixed(2));
   const gen = power.generator;
   const ef1 = power.breakers['52-EF1'];
   const bt1 = power.breakers['52-BT1'];
@@ -457,7 +456,7 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand }: Omit<Fiel
                   value={governorHz}
                   data-testid="fpv-governor"
                   disabled={disabled || !gen.running}
-                  onChange={(event) => setGovernorHz(Number(event.target.value))}
+                  onChange={(event) => patchDraft({ governorHz: Number(event.target.value) })}
                 />
               </label>
               <label className="fpv-dial">
@@ -470,7 +469,7 @@ function FieldEngineer({ crisis, simulation, disabled, onSimCommand }: Omit<Fiel
                   value={avrPu}
                   data-testid="fpv-avr"
                   disabled={disabled || !gen.running}
-                  onChange={(event) => setAvrPu(Number(event.target.value))}
+                  onChange={(event) => patchDraft({ avrPu: Number(event.target.value) })}
                 />
               </label>
               <HoldButton
@@ -511,33 +510,20 @@ const feederIds = ['52-HOSP', '52-WTP', '52-COMM', '52-SH'] as const;
 // ============================================================================
 // TECHNICIAN — FPV WATER TREATMENT PUMP ROOM
 // ============================================================================
-function FieldTechnician({ crisis, simulation, disabled, onSimCommand }: Omit<FieldViewProps, 'role'>) {
+function FieldTechnician({ crisis, simulation, disabled, onSimCommand, drafts, onDraftsChange }: Omit<FieldViewProps, 'role'>) {
   const water = simulation?.water;
-  const [sampleId, setSampleId] = useState('');
-  const [sealNumber, setSealNumber] = useState('');
-  const [condLow, setCondLow] = useState('');
-  const [condHigh, setCondHigh] = useState('');
-  const [turbZero, setTurbZero] = useState('');
-  const [turbSpan, setTurbSpan] = useState('');
-  const [ph4, setPh4] = useState('');
-  const [ph7, setPh7] = useState('');
-  const [pumpIndex, setPumpIndex] = useState(() => {
-    const target = simulation?.water?.pumps?.['P-204']?.targetFlowIndex;
-    return typeof target === 'number' && target > 0 ? target : 50;
-  });
-  const [doseLbs, setDoseLbs] = useState('');
-  const [chemical, setChemical] = useState('hypochlorite');
-
-  const pumpTarget = water?.pumps?.['P-204']?.targetFlowIndex;
-  useEffect(() => {
-    if (typeof pumpTarget === 'number' && pumpTarget > 0) setPumpIndex(pumpTarget);
-  }, [pumpTarget]);
 
   if (!water) {
     return <LoadingField role="technician" icon={<Droplets size={19} />} title="WATER PLANT PUMP ROOM" sub="TECHNICIAN · INITIALIZING FIELD VIEW" />;
   }
 
   const cmd = createSimCommand('technician', onSimCommand);
+  const patchDraft = (next: Partial<FieldDrafts['technician']>) =>
+    onDraftsChange((prev) => ({ ...prev, technician: { ...prev.technician, ...next } }));
+  const draft = drafts.technician;
+  const { sampleId, sealNumber, condLow, condHigh, turbZero, turbSpan, ph4, ph7, doseLbs, chemical } = draft;
+  const pumpTarget = water.pumps?.['P-204']?.targetFlowIndex;
+  const pumpIndex = draft.pumpIndex ?? (typeof pumpTarget === 'number' && pumpTarget > 0 ? pumpTarget : 50);
   const xv101 = water.valves['XV-101'];
   const xv202 = water.valves['XV-202'];
   const xv305 = water.valves['XV-305'];
@@ -595,7 +581,7 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
                 value={pumpIndex}
                 data-testid="fpv-vfd"
                 disabled={disabled || !water.powered}
-                onChange={(event) => setPumpIndex(Number(event.target.value))}
+                onChange={(event) => patchDraft({ pumpIndex: Number(event.target.value) })}
               />
             </label>
             <div className="fpv-inline-group">
@@ -622,14 +608,14 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
           <div className="fpv-panel-title">03 // FIELD LAB BENCH · CUSTODY &amp; CALIBRATION</div>
           <p className="fpv-panel-hint">Log the sealed sample, enter NIST standards (1413 / 12880 µS, 0 / 20 NTU, pH 4 / 7), then run the raw sample.</p>
           <div className="fpv-input-grid">
-            <input placeholder="Sample ID (e.g. GC-RW-041)" value={sampleId} onChange={(event) => setSampleId(event.target.value)} disabled={disabled} />
-            <input placeholder="Tamper Seal # (e.g. SEAL-8841)" value={sealNumber} onChange={(event) => setSealNumber(event.target.value)} disabled={disabled} />
-            <input placeholder="Cond Low (µS/cm)" value={condLow} onChange={(event) => setCondLow(event.target.value)} disabled={disabled} />
-            <input placeholder="Cond High (µS/cm)" value={condHigh} onChange={(event) => setCondHigh(event.target.value)} disabled={disabled} />
-            <input placeholder="Turb Zero (NTU)" value={turbZero} onChange={(event) => setTurbZero(event.target.value)} disabled={disabled} />
-            <input placeholder="Turb Span (NTU)" value={turbSpan} onChange={(event) => setTurbSpan(event.target.value)} disabled={disabled} />
-            <input placeholder="pH Low Buffer" value={ph4} onChange={(event) => setPh4(event.target.value)} disabled={disabled} />
-            <input placeholder="pH Mid Buffer" value={ph7} onChange={(event) => setPh7(event.target.value)} disabled={disabled} />
+            <input placeholder="Sample ID (e.g. GC-RW-041)" value={sampleId} onChange={(event) => patchDraft({ sampleId: event.target.value })} disabled={disabled} />
+            <input placeholder="Tamper Seal # (e.g. SEAL-8841)" value={sealNumber} onChange={(event) => patchDraft({ sealNumber: event.target.value })} disabled={disabled} />
+            <input placeholder="Cond Low (µS/cm)" value={condLow} onChange={(event) => patchDraft({ condLow: event.target.value })} disabled={disabled} />
+            <input placeholder="Cond High (µS/cm)" value={condHigh} onChange={(event) => patchDraft({ condHigh: event.target.value })} disabled={disabled} />
+            <input placeholder="Turb Zero (NTU)" value={turbZero} onChange={(event) => patchDraft({ turbZero: event.target.value })} disabled={disabled} />
+            <input placeholder="Turb Span (NTU)" value={turbSpan} onChange={(event) => patchDraft({ turbSpan: event.target.value })} disabled={disabled} />
+            <input placeholder="pH Low Buffer" value={ph4} onChange={(event) => patchDraft({ ph4: event.target.value })} disabled={disabled} />
+            <input placeholder="pH Mid Buffer" value={ph7} onChange={(event) => patchDraft({ ph7: event.target.value })} disabled={disabled} />
           </div>
           <div className="fpv-inline-group">
             <HoldButton
@@ -678,11 +664,11 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
           <p className="fpv-panel-hint">Shock dose: 12.0 mg/L across 2.50 MG clearwell. Formula: Mass (lb) = (2.50 × 8.34 × 12.0) ÷ 0.12.</p>
           <div className="fpv-control-list">
             <div className="fpv-inline-group">
-              <select value={chemical} onChange={(event) => setChemical(event.target.value)} disabled={disabled} aria-label="Disinfection chemical">
+              <select value={chemical} onChange={(event) => patchDraft({ chemical: event.target.value })} disabled={disabled} aria-label="Disinfection chemical">
                 <option value="hypochlorite">12% Sodium Hypochlorite (NaOCl)</option>
                 <option value="alum">Aluminum Sulfate Coagulant</option>
               </select>
-              <input type="number" placeholder="Mass (lb)" value={doseLbs} onChange={(event) => setDoseLbs(event.target.value)} disabled={disabled} />
+              <input type="number" placeholder="Mass (lb)" value={doseLbs} onChange={(event) => patchDraft({ doseLbs: event.target.value })} disabled={disabled} />
             </div>
             <HoldButton
               testId="fpv-inject-chemical"
@@ -745,20 +731,17 @@ function FieldTechnician({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
 // ============================================================================
 // STRATEGIST — FPV MOBILE COMMAND TENT
 // ============================================================================
-function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<FieldViewProps, 'role'>) {
+function FieldStrategist({ crisis, simulation, disabled, onSimCommand, drafts, onDraftsChange }: Omit<FieldViewProps, 'role'>) {
   const cmdState = simulation?.command;
-  const [selectedRoute, setSelectedRoute] = useState<'NORTH_RIDGE' | 'SOUTH_UNDERPASS' | ''>('');
-  const [selectedUnit, setSelectedUnit] = useState<'UNIT-ALPHA' | 'UNIT-BRAVO'>('UNIT-ALPHA');
-  const [selectedFacility, setSelectedFacility] = useState<'DIALYSIS_CLINIC' | 'CARE_HOME' | 'RESIDENTIAL_ZONE' | ''>('');
-  const [medicalCount, setMedicalCount] = useState('');
-  const [careCount, setCareCount] = useState('');
-  const [shelterCount, setShelterCount] = useState('');
 
   if (!cmdState) {
     return <LoadingField role="strategist" icon={<MapPinned size={19} />} title="MOBILE COMMAND TENT" sub="INCIDENT COMMANDER · INITIALIZING FIELD VIEW" />;
   }
 
   const cmd = createSimCommand('strategist', onSimCommand);
+  const patchDraft = (next: Partial<FieldDrafts['strategist']>) =>
+    onDraftsChange((prev) => ({ ...prev, strategist: { ...prev.strategist, ...next } }));
+  const { selectedRoute, selectedUnit, selectedFacility, medicalCount, careCount, shelterCount } = drafts.strategist;
   const alpha = cmdState.units['UNIT-ALPHA'];
   const bravo = cmdState.units['UNIT-BRAVO'];
   const northSector = cmdState.sectors['NORTH_RIDGE'];
@@ -798,7 +781,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
               type="button"
               className={`fpv-map-pin ${selectedRoute === 'NORTH_RIDGE' ? 'is-selected' : ''}`}
               disabled={disabled}
-              onClick={() => setSelectedRoute('NORTH_RIDGE')}
+              onClick={() => patchDraft({ selectedRoute: 'NORTH_RIDGE' })}
             >
               <b>NORTH RIDGE ROAD</b>
               <small>{northSector?.roadPassable ? 'PASSABLE' : 'FLOODED'} · {northSector?.floodDepthFt?.toFixed(1) ?? '--'} ft</small>
@@ -807,7 +790,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
               type="button"
               className={`fpv-map-pin danger ${selectedRoute === 'SOUTH_UNDERPASS' ? 'is-selected' : ''}`}
               disabled={disabled}
-              onClick={() => setSelectedRoute('SOUTH_UNDERPASS')}
+              onClick={() => patchDraft({ selectedRoute: 'SOUTH_UNDERPASS' })}
             >
               <b>SOUTH UNDERPASS</b>
               <small>{southSector?.roadPassable ? 'PASSABLE' : 'FLOODED'} · {southSector?.floodDepthFt?.toFixed(1) ?? '--'} ft</small>
@@ -821,7 +804,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
                 type="button"
                 className={`fpv-site ${selectedFacility === facilityId ? 'is-selected' : ''}`}
                 disabled={disabled}
-                onClick={() => setSelectedFacility(facilityId)}
+                onClick={() => patchDraft({ selectedFacility: facilityId })}
               >
                 <small>{facilityId === 'DIALYSIS_CLINIC' ? 'CRITICAL MEDICAL · 18 EVACUEES' : facilityId === 'CARE_HOME' ? 'ASSISTED EVACUATION · 31 RESIDENTS' : 'GENERAL POPULATION · 25 REQUESTS'}</small>
                 <b>{FACILITY_NAMES[facilityId]}</b>
@@ -864,7 +847,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
                       type="button"
                       className={`fpv-select-btn ${selected ? 'is-selected' : ''}`}
                       disabled={disabled}
-                      onClick={() => setSelectedUnit(unit.id)}
+                      onClick={() => patchDraft({ selectedUnit: unit.id })}
                     >
                       {selected ? 'RADIO SELECTED' : 'GRAB THIS RADIO'}
                     </button>
@@ -901,15 +884,15 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
               <div className="fpv-input-grid fpv-input-grid-3">
                 <label className="fpv-field-label">
                   Dialysis clinic count
-                  <input type="number" min="0" value={medicalCount} onChange={(event) => setMedicalCount(event.target.value)} placeholder="Clinic" disabled={disabled} />
+                  <input type="number" min="0" value={medicalCount} onChange={(event) => patchDraft({ medicalCount: event.target.value })} placeholder="Clinic" disabled={disabled} />
                 </label>
                 <label className="fpv-field-label">
                   Care home count
-                  <input type="number" min="0" value={careCount} onChange={(event) => setCareCount(event.target.value)} placeholder="Care home" disabled={disabled} />
+                  <input type="number" min="0" value={careCount} onChange={(event) => patchDraft({ careCount: event.target.value })} placeholder="Care home" disabled={disabled} />
                 </label>
                 <label className="fpv-field-label">
                   Total count
-                  <input type="number" min="0" value={shelterCount} onChange={(event) => setShelterCount(event.target.value)} placeholder="Total" disabled={disabled} />
+                  <input type="number" min="0" value={shelterCount} onChange={(event) => patchDraft({ shelterCount: event.target.value })} placeholder="Total" disabled={disabled} />
                 </label>
               </div>
               <HoldButton
@@ -941,7 +924,7 @@ function FieldStrategist({ crisis, simulation, disabled, onSimCommand }: Omit<Fi
 // ============================================================================
 // HACKER — FPV OT SOC DESK (MANUAL TERMINAL)
 // ============================================================================
-function FieldHacker({ crisis, simulation, disabled, onSimCommand }: Omit<FieldViewProps, 'role'>) {
+function FieldHacker({ crisis, simulation, disabled, onSimCommand, drafts, onDraftsChange }: Omit<FieldViewProps, 'role'>) {
   const cyber = simulation?.cyber;
   if (!cyber) {
     return <LoadingField role="hacker" icon={<Terminal size={19} />} title="OT SECURITY OPERATIONS DESK" sub="CYBERSECURITY ANALYST · INITIALIZING FIELD VIEW" />;
@@ -984,6 +967,10 @@ function FieldHacker({ crisis, simulation, disabled, onSimCommand }: Omit<FieldV
               simulation={simulation}
               disabled={disabled}
               onSimCommand={onSimCommand}
+              commandDraft={drafts.hacker.cliInput}
+              onCommandDraftChange={(value) =>
+                onDraftsChange((prev) => ({ ...prev, hacker: { ...prev.hacker, cliInput: value } }))
+              }
               embedded
             />
           </div>

@@ -14,6 +14,65 @@ export type WorkstationProps = {
   onSimCommand?: CommandHandler;
 };
 
+export type FieldDrafts = {
+  engineer: {
+    governorHz: number | null;
+    avrPu: number | null;
+  };
+  technician: {
+    sampleId: string;
+    sealNumber: string;
+    condLow: string;
+    condHigh: string;
+    turbZero: string;
+    turbSpan: string;
+    ph4: string;
+    ph7: string;
+    pumpIndex: number | null;
+    doseLbs: string;
+    chemical: string;
+  };
+  strategist: {
+    selectedRoute: '' | 'NORTH_RIDGE' | 'SOUTH_UNDERPASS';
+    selectedUnit: 'UNIT-ALPHA' | 'UNIT-BRAVO';
+    selectedFacility: '' | 'DIALYSIS_CLINIC' | 'CARE_HOME' | 'RESIDENTIAL_ZONE';
+    medicalCount: string;
+    careCount: string;
+    shelterCount: string;
+  };
+  hacker: {
+    cliInput: string;
+  };
+};
+
+export function createFieldDrafts(): FieldDrafts {
+  return {
+    engineer: { governorHz: null, avrPu: null },
+    technician: {
+      sampleId: '',
+      sealNumber: '',
+      condLow: '',
+      condHigh: '',
+      turbZero: '',
+      turbSpan: '',
+      ph4: '',
+      ph7: '',
+      pumpIndex: null,
+      doseLbs: '',
+      chemical: 'hypochlorite',
+    },
+    strategist: {
+      selectedRoute: '',
+      selectedUnit: 'UNIT-ALPHA',
+      selectedFacility: '',
+      medicalCount: '',
+      careCount: '',
+      shelterCount: '',
+    },
+    hacker: { cliInput: '' },
+  };
+}
+
 export type ReadoutItem = {
   label: string;
   value: string;
